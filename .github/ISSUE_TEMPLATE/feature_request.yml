@@ -1,0 +1,33 @@
+name: 功能建议
+description: 提出一个改进想法
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+      description: 这个建议解决什么痛点？
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望方案
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 所属模块
+      options:
+        - 项目管理
+        - 任务 / 工时
+        - 成员与权限
+        - 平台后台
+        - 移动端 / PWA
+        - 其他
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 替代方案

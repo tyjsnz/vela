@@ -1,0 +1,21 @@
+services:
+  pm-server:
+    build: ./server
+    image: pm-server:latest
+    container_name: pm-server
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - TZ=Asia/Shanghai
+    ports:
+      # 仅绑定本机，由宝塔 Nginx 反向代理对外提供 HTTPS
+      - "127.0.0.1:3100:3000"
+    volumes:
+      - ./server/data:/app/data
+      - ./server/uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s

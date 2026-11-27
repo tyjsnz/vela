@@ -1,0 +1,20 @@
+# 依赖与构建产物
+node_modules/
+dist/
+
+# 本地数据库与上传文件
+server/data/*.db
+server/data/*.db-*
+server/uploads/*
+!server/uploads/.gitkeep
+
+# 环境变量与密钥（切勿提交）
+.env
+.env.*
+!env.example
+*.pem
+*.key
+
+# 系统与日志
+.DS_Store
+*.log

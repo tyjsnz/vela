@@ -1,0 +1,48 @@
+name: Bug 报告
+description: 报告一个可复现的问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: 请先在最新版 main 分支复现，并搜索是否已有相同问题。
+  - type: textarea
+    id: what
+    attributes:
+      label: 问题描述
+      description: 发生了什么？期望是什么？
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 /e/default/login
+        2. 使用账号 xxx 登录
+        3. 点击 xxx
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 影响范围
+      options:
+        - 企业端
+        - 平台后台
+        - 移动端 / PWA
+        - 后端 API
+        - 部署脚本
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 提交号
+      placeholder: "1.1.0 或 259d088"
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志
+      description: 请不要粘贴密钥、真实账号或生产数据。
+      render: shell

@@ -1,0 +1,413 @@
+<script setup>
+import { ref, onMounted, computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { get, put, post } from '../api.js'
+
+const router = useRouter()
+const loading = ref(true)
+const saving = ref(false)
+const testing = ref(false)
+const usage = ref(null)
+const settings = ref(null)
+const form = ref({
+  enabled: false,
+  api_key: '',
+  base_url: 'https://api.deepseek.com',
+  model: 'deepseek-chat',
+  daily_limit: 10,
+  anonymize: true,
+  include_cost: false
+})
+const lastError = ref(null)
+const jobSettings = ref(null)
+const jobSaving = ref(false)
+const jobRunning = ref(false)
+const trashSetting = ref(null)
+const trashSaving = ref(false)
+const initRunning = ref(false)
+const testResult = ref(null)
+
+const keyPlaceholder = computed(() =>
+  settings.value?.has_key ? `已配置（${settings.value.key_mask}），留空不修改` : '请输入 DeepSeek API Key'
+)
+
+async function load() {
+  loading.value = true
+  try {
+    const [s, u, j, t] = await Promise.all([get('/ai/settings'), get('/ai/usage'), get('/jobs/settings'), get('/system/settings')])
+    settings.value = s
+    jobSettings.value = j
+    trashSetting.value = t
+    usage.value = u
+    lastError.value = s.last_error
+    form.value = {
+      enabled: s.enabled,
+      api_key: '',
+      base_url: s.base_url,
+      model: s.model,
+      daily_limit: s.daily_limit,
+      anonymize: s.anonymize,
+      include_cost: s.include_cost
+    }
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function save() {
+  saving.value = true
+  try {
+    const payload = { ...form.value }
+    if (!payload.api_key) delete payload.api_key
+    const res = await put('/ai/settings', payload)
+    settings.value = { ...settings.value, ...res }
+    form.value.api_key = ''
+    ElMessage.success('AI 配置已保存')
+    await load()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function testConnection() {
+  testing.value = true
+  testResult.value = null
+  try {
+    const payload = { base_url: form.value.base_url, model: form.value.model }
+    if (form.value.api_key) payload.api_key = form.value.api_key
+    const res = await post('/ai/settings/test', payload)
+    testResult.value = res
+    ElMessage.success(res.message || '连接成功')
+  } catch (e) {
+    testResult.value = { ok: false, message: e.message }
+    ElMessage.error(e.message)
+  } finally {
+    testing.value = false
+  }
+}
+
+async function saveJobs() {
+  if (!jobSettings.value) return
+  jobSaving.value = true
+  try {
+    const res = await put('/jobs/settings', { daily: jobSettings.value.daily, weekly: jobSettings.value.weekly })
+    jobSettings.value = { ...jobSettings.value, ...res }
+    ElMessage.success('自动提醒配置已保存')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    jobSaving.value = false
+  }
+}
+
+async function runJob(job) {
+  jobRunning.value = true
+  try {
+    const res = await post('/jobs/run', { job })
+    ElMessage.success(res.message || '执行完成')
+    const j = await get('/jobs/settings')
+    jobSettings.value = j
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    jobRunning.value = false
+  }
+}
+
+async function saveTrash() {
+  if (!trashSetting.value) return
+  trashSaving.value = true
+  try {
+    const res = await put('/system/settings', {
+      retention_days: trashSetting.value.retention_days,
+      auto_purge: trashSetting.value.auto_purge
+    })
+    trashSetting.value = { ...trashSetting.value, ...res }
+    ElMessage.success('回收站设置已保存')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    trashSaving.value = false
+  }
+}
+
+async function initTrash() {
+  try {
+    await ElMessageBox.confirm(
+      `将当前 ${trashSetting.value?.counts?.active ?? 0} 个项目移入回收站？可在回收站保留期内恢复。`,
+      '清理测试数据', { type: 'warning', confirmButtonText: '移入回收站', cancelButtonText: '取消' }
+    )
+    initRunning.value = true
+    const res = await post('/system/init', { mode: 'trash', confirm: 'TRASH' })
+    ElMessage.success(res.message)
+    await load()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message || '操作失败')
+  } finally {
+    initRunning.value = false
+  }
+}
+
+async function initPurge() {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '将永久删除全部项目、任务、文档、模板、AI 分析与通知，并清空上传文件。账号与系统设置会保留。请输入 CLEAR 确认。',
+      '彻底清空业务数据',
+      { type: 'error', confirmButtonText: '彻底清空', cancelButtonText: '取消', inputPattern: /^CLEAR$/, inputErrorMessage: '请输入 CLEAR' }
+    )
+    if (value !== 'CLEAR') return
+    initRunning.value = true
+    const res = await post('/system/init', { mode: 'purge', confirm: 'CLEAR' })
+    ElMessage.success(res.message)
+    await load()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message || '操作失败')
+  } finally {
+    initRunning.value = false
+  }
+}
+
+async function clearKey() {
+  try {
+    await ElMessageBox.confirm('清除 API Key 后，AI 分析将不可用，直到重新配置。确认清除？', '清除 API Key', { type: 'warning' })
+    await put('/ai/settings', { clear_key: true })
+    ElMessage.success('API Key 已清除')
+    await load()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message || '操作失败')
+  }
+}
+
+const maxDaily = computed(() => Math.max(1, ...(usage.value?.daily || []).map(d => d.calls)))
+onMounted(load)
+</script>
+
+<template>
+  <div v-loading="loading" class="settings-page">
+    <div class="card">
+      <div class="card-title">
+        <span><el-icon style="margin-right:5px"><MagicStick /></el-icon>AI 分析配置（DeepSeek）</span>
+        <span class="sub">API Key 仅保存在服务端并加密存储，不会返回给浏览器</span>
+      </div>
+
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom:16px">
+        <template #title>
+          AI 分析仅对管理员与项目负责人开放；默认对成员姓名脱敏、默认不发送成本金额，可在下方调整。
+        </template>
+      </el-alert>
+
+      <el-form label-width="120px" style="max-width:760px">
+        <el-form-item label="启用 AI 分析">
+          <el-switch v-model="form.enabled" active-text="开启" inactive-text="关闭" />
+        </el-form-item>
+        <el-form-item label="DeepSeek API Key">
+          <div style="display:flex;gap:8px;width:100%">
+            <el-input v-model="form.api_key" type="password" show-password :placeholder="keyPlaceholder" style="flex:1" />
+            <el-button v-if="settings?.has_key" @click="clearKey">清除</el-button>
+          </div>
+          <div class="hint">Key 获取：platform.deepseek.com → API Keys。保存后仅显示掩码。</div>
+        </el-form-item>
+        <el-form-item label="API 地址">
+          <el-input v-model="form.base_url" placeholder="https://api.deepseek.com" />
+          <div class="hint">兼容 DeepSeek 官方或代理地址；生产环境要求 HTTPS。</div>
+        </el-form-item>
+        <el-form-item label="模型">
+          <el-select v-model="form.model" style="width:220px">
+            <el-option label="deepseek-chat（推荐，快速）" value="deepseek-chat" />
+            <el-option label="deepseek-reasoner（更强推理，较慢）" value="deepseek-reasoner" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="每日次数上限">
+          <el-input-number v-model="form.daily_limit" :min="1" :max="100" :step="1" />
+          <span class="hint" style="margin-left:10px">每个账号每天可发起的分析次数</span>
+        </el-form-item>
+        <el-form-item label="数据脱敏">
+          <el-switch v-model="form.anonymize" />
+          <div class="hint">开启后成员姓名替换为「成员A/B…」；建议保持开启。</div>
+        </el-form-item>
+        <el-form-item label="发送成本数据">
+          <el-switch v-model="form.include_cost" />
+          <div class="hint">默认关闭；开启后会把已审/待审成本金额发送给 DeepSeek。</div>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :loading="saving" @click="save">保存配置</el-button>
+          <el-button :loading="testing" @click="testConnection">测试连接</el-button>
+          <span v-if="testResult" :class="testResult.ok ? 'ok-text' : 'err-text'">
+            {{ testResult.ok ? `连接正常（${testResult.latency_ms}ms）` : testResult.message }}
+          </span>
+        </el-form-item>
+      </el-form>
+
+      <el-alert v-if="lastError" type="error" :closable="false" show-icon style="margin-top:10px"
+                :title="`最近一次失败：${lastError.created_at} ${lastError.error || ''}`" />
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">
+        <span>AI 使用统计</span>
+        <span class="sub">仅统计成功调用</span>
+      </div>
+      <div class="stat-grid cols-4" v-if="usage">
+        <div class="stat">
+          <div class="label">今日调用</div>
+          <div class="value">{{ usage.today.calls }}<small>次</small></div>
+          <div class="extra">{{ usage.today.tokens.toLocaleString() }} tokens</div>
+        </div>
+        <div class="stat">
+          <div class="label">累计调用</div>
+          <div class="value">{{ usage.totals.calls }}<small>次</small></div>
+          <div class="extra">{{ usage.totals.tokens.toLocaleString() }} tokens</div>
+        </div>
+        <div class="stat">
+          <div class="label">输入 tokens</div>
+          <div class="value">{{ usage.totals.prompt_tokens.toLocaleString() }}</div>
+          <div class="extra">prompt</div>
+        </div>
+        <div class="stat">
+          <div class="label">输出 tokens</div>
+          <div class="value">{{ usage.totals.completion_tokens.toLocaleString() }}</div>
+          <div class="extra">completion</div>
+        </div>
+      </div>
+
+      <div class="usage-cols" v-if="usage">
+        <div>
+          <div class="mini-title">近 14 天调用</div>
+          <div class="bar-list">
+            <div v-for="d in usage.daily" :key="d.date" class="bar-row">
+              <span class="bar-date">{{ d.date.slice(5) }}</span>
+              <span class="bar-track"><i :style="{ width: (d.calls / maxDaily * 100) + '%' }" /></span>
+              <span class="bar-num">{{ d.calls }} 次 · {{ d.tokens }} tokens</span>
+            </div>
+            <div v-if="!usage.daily.length" class="empty-mini">暂无调用记录</div>
+          </div>
+        </div>
+        <div>
+          <div class="mini-title">按项目</div>
+          <el-table :data="usage.by_project" size="small" v-if="usage.by_project.length">
+            <el-table-column prop="name" label="项目" show-overflow-tooltip />
+            <el-table-column prop="calls" label="次数" width="70" align="right" />
+            <el-table-column prop="tokens" label="tokens" width="90" align="right" />
+          </el-table>
+          <div v-else class="empty-mini">暂无数据</div>
+          <div class="mini-title" style="margin-top:14px">按成员</div>
+          <el-table :data="usage.by_user" size="small" v-if="usage.by_user.length">
+            <el-table-column prop="name" label="成员" />
+            <el-table-column prop="calls" label="次数" width="70" align="right" />
+            <el-table-column prop="tokens" label="tokens" width="90" align="right" />
+          </el-table>
+          <div v-else class="empty-mini">暂无数据</div>
+        </div>
+      </div>
+    </div>
+    <!-- 系统初始化与回收站 -->
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">
+        <span>系统初始化与回收站</span>
+        <span class="sub">清理测试数据、回收站保留期与自动清理</span>
+      </div>
+      <div v-if="trashSetting" class="trash-top">
+        <div class="trash-counts">
+          <span>进行中项目 <b>{{ trashSetting.counts.active }}</b></span>
+          <span>回收站 <b :style="{ color: trashSetting.trash_count ? '#E6A23C' : '#34c07c' }">{{ trashSetting.trash_count }}</b></span>
+          <span>已过期 <b :style="{ color: trashSetting.expired_count ? '#f56c6c' : '#6b778c' }">{{ trashSetting.expired_count }}</b></span>
+        </div>
+        <el-button @click="router.push('/recycle-bin')">打开回收站</el-button>
+      </div>
+
+      <div v-if="trashSetting" class="trash-settings">
+        <span>回收站保留</span>
+        <el-input-number v-model="trashSetting.retention_days" :min="1" :max="365" size="small" />
+        <span>天</span>
+        <span style="margin-left:14px">到期自动清理</span>
+        <el-switch v-model="trashSetting.auto_purge" />
+        <el-button type="primary" size="small" :loading="trashSaving" @click="saveTrash">保存</el-button>
+        <span class="hint">每天凌晨自动清理超过保留期的项目</span>
+      </div>
+
+      <el-alert type="warning" :closable="false" show-icon style="margin-top:14px"
+                title="「清理测试数据」会把所有项目移入回收站，可在保留期内恢复；「彻底清空」不可恢复，仅保留成员账号与系统设置。" />
+
+      <div class="init-actions">
+        <el-button type="warning" plain :loading="initRunning" @click="initTrash">清理测试数据（移入回收站）</el-button>
+        <el-button type="danger" plain :loading="initRunning" @click="initPurge">彻底清空业务数据</el-button>
+      </div>
+      <div class="hint" style="margin-top:8px">
+        彻底清空会删除：项目、任务、工时、文档与附件、模板、需求/里程碑/缺陷、AI 分析、通知、活动记录与上传文件；账号与系统设置保留。
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">
+        <span>自动提醒</span>
+        <span class="sub">站内通知 · 每日未上报/逾期 · 每周一项目周报</span>
+      </div>
+      <div v-if="jobSettings" class="job-grid">
+        <div class="job-item">
+          <div>
+            <div class="job-name">每日未上报 / 逾期提醒</div>
+            <div class="hint">每天 09:30 汇总成员未填报任务，并向项目负责人发送逾期汇总</div>
+          </div>
+          <el-switch v-model="jobSettings.daily" />
+        </div>
+        <div class="job-item">
+          <div>
+            <div class="job-name">每周项目周报</div>
+            <div class="hint">每周一 09:00 向项目负责人推送上周进度、完成、逾期与高风险摘要</div>
+          </div>
+          <el-switch v-model="jobSettings.weekly" />
+        </div>
+      </div>
+      <div class="job-actions">
+        <el-button type="primary" :loading="jobSaving" @click="saveJobs" :disabled="!jobSettings">保存配置</el-button>
+        <el-button :loading="jobRunning" @click="runJob('daily')" :disabled="!jobSettings">立即运行每日提醒</el-button>
+        <el-button :loading="jobRunning" @click="runJob('weekly')" :disabled="!jobSettings">立即生成周报</el-button>
+        <span v-if="jobSettings && !jobSettings.enabled" class="hint" style="margin-left:6px">
+          服务端未开启自动调度（需 JOBS_ENABLED=1）；手动执行仍可用
+        </span>
+      </div>
+      <div v-if="jobSettings?.runs?.length" style="margin-top:14px">
+        <div class="mini-title">最近执行记录</div>
+        <el-table :data="jobSettings.runs" size="small">
+          <el-table-column label="任务" width="150">
+            <template #default="{ row }">{{ row.job === 'weekly_report' ? '每周周报' : row.job === 'daily_unreported' ? '每日未上报' : '每日逾期提醒' }}</template>
+          </el-table-column>
+          <el-table-column prop="run_date" label="日期" width="120" />
+          <el-table-column prop="targets" label="生成通知数" width="110" align="right" />
+          <el-table-column prop="last_at" label="最近执行" />
+        </el-table>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.settings-page { max-width: 1180px; }
+.hint { width: 100%; font-size: 11.5px; color: #9aa5b8; margin-top: 4px; line-height: 1.6; }
+.ok-text { margin-left: 12px; color: #34c07c; font-size: 12.5px; }
+.err-text { margin-left: 12px; color: #f56c6c; font-size: 12.5px; }
+.usage-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin-top: 18px; }
+.mini-title { font-size: 12px; color: #6b778c; margin-bottom: 8px; font-weight: 600; }
+.bar-list { display: flex; flex-direction: column; gap: 6px; }
+.bar-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: #6b778c; }
+.bar-date { width: 42px; flex-shrink: 0; }
+.bar-track { flex: 1; height: 8px; background: #eef2f9; border-radius: 4px; overflow: hidden; }
+.bar-track i { display: block; height: 100%; background: #2f6bff; border-radius: 4px; }
+.bar-num { width: 120px; text-align: right; flex-shrink: 0; }
+.empty-mini { font-size: 12px; color: #b8c1d1; padding: 8px 0; }
+.job-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.job-item { display: flex; justify-content: space-between; gap: 14px; align-items: flex-start; border: 1px solid #eef0f5; border-radius: 10px; padding: 12px 14px; background: #fbfcff; }
+.job-name { font-size: 13px; font-weight: 600; color: #1f2d3d; }
+.job-actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.trash-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.trash-counts { display: flex; gap: 22px; font-size: 13px; color: #6b778c; }
+.trash-counts b { color: #1f2d3d; font-size: 15px; margin-left: 3px; }
+.trash-settings { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; font-size: 13px; color: #4a5568; }
+.init-actions { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+@media (max-width: 980px) { .usage-cols { grid-template-columns: 1fr; } }
+</style>
