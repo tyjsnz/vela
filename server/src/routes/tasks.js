@@ -12,6 +12,7 @@ import { canViewProject, canManageProject, canReportTask, canApproveProject, can
 import { logAudit } from '../audit.js'
 import { uploadDir, uploadPath, deleteUpload } from '../uploads.js'
 import { pushImEvent } from '../im.js'
+import { getStatusFlow, statusLabel, canTransition, FLOW_KEYS } from '../status-flow.js'
 
 /** 修复 multipart 文件名的中文乱码（浏览器以 UTF-8 字节发送，busboy 按 latin1 解码） */
 function fixName(name) {
@@ -665,8 +666,12 @@ router.post('/tasks/:id/status', (req, res) => {
     return res.status(400).json({ message: '任务已提交验收或已验收，不能再修改执行状态' })
   }
   const status = req.body?.status
-  if (!['todo', 'in_progress', 'blocked', 'paused'].includes(status)) {
-    return res.status(400).json({ message: '状态只能是未开始/进行中/受阻/暂停；完成请通过工时达标后提交验收' })
+  const flow = getStatusFlow(db, project.id)
+  if (!FLOW_KEYS.includes(status)) {
+    return res.status(400).json({ message: '状态只能是执行状态；完成请通过工时达标后提交验收' })
+  }
+  if (!canTransition(flow, task.status, status)) {
+    return res.status(400).json({ message: `当前状态不能流转为「${statusLabel(flow, status)}」` })
   }
   if (status === 'todo' && task.progress > 0) {
     return res.status(400).json({ message: '任务已有工时记录，不能退回未开始；如需说明请标记受阻或暂停' })
@@ -674,7 +679,7 @@ router.post('/tasks/:id/status', (req, res) => {
   if (status === task.status) return res.json({ status, message: '状态未变化' })
 
   db.prepare("UPDATE tasks SET status = ?, updated_at = datetime('now','localtime') WHERE id = ?").run(status, task.id)
-  const label = { todo: '未开始', in_progress: '进行中', blocked: '受阻', paused: '暂停' }[status]
+  const label = statusLabel(flow, status)
   logActivity(db, {
     project_id: project.id, task_id: task.id, user_id: req.user.id, action: 'task.status',
     detail: `「${task.name}」状态更新为 ${label}`

@@ -3,6 +3,7 @@ import { ref, watch, computed, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { get, post, upload, downloadFile, downloadBlob, del } from '../api.js'
 import { store } from '../store.js'
+import { ensureStatusFlow, useStatusFlow } from '../statusFlow.js'
 import MarkdownView from './MarkdownView.vue'
 
 const props = defineProps({
@@ -33,7 +34,12 @@ const docHistory = ref({ show: false, title: '', versions: [] })
 const descVersions = ref([])
 const descHistoryDialog = ref(false)
 
-const statusMap = { todo: ['未开始', 'info'], in_progress: ['进行中', 'primary'], blocked: ['受阻', 'danger'], done: ['已完成', 'success'], paused: ['已暂停', 'warning'] }
+const { statusMap: flowStatusMap, statusOptions: STATUS_OPTIONS } = useStatusFlow(() => detail.value?.project_id || props.task?.project_id)
+const statusMap = computed(() => {
+  const m = {}
+  Object.entries(flowStatusMap.value).forEach(([k, v]) => { m[k] = [v.label, v.type] })
+  return m
+})
 const priorityMap = { low: ['低', 'info'], medium: ['中', 'primary'], high: ['高', 'warning'], urgent: ['紧急', 'danger'] }
 const issueStatusMap = {
   open: ['待处理', 'danger'], in_progress: ['处理中', 'warning'], resolved: ['待验证', 'primary'],
@@ -43,15 +49,8 @@ const issueSeverityMap = {
   critical: ['致命', 'danger'], major: ['严重', 'warning'], normal: ['一般', 'info'], minor: ['建议', 'info']
 }
 
-const statusLabel = computed(() => detail.value ? statusMap[detail.value.status] || ['未知', 'info'] : ['', ''])
+const statusLabel = computed(() => detail.value ? statusMap.value[detail.value.status] || ['未知', 'info'] : ['', ''])
 const priorityLabel = computed(() => detail.value ? priorityMap[detail.value.priority] || ['中', 'primary'] : ['', ''])
-
-const STATUS_OPTIONS = [
-  { value: 'todo', label: '未开始' },
-  { value: 'in_progress', label: '进行中' },
-  { value: 'blocked', label: '受阻' },
-  { value: 'paused', label: '暂停' }
-]
 
 const canEditStatus = computed(() => {
   const d = detail.value
@@ -94,6 +93,7 @@ async function load() {
       get(`/tasks/${props.task.id}/activities`).catch(() => [])
     ])
     detail.value = d
+    ensureStatusFlow(d.project_id || props.task?.project_id)
     impact.value = im
     activities.value = acts || []
     await Promise.all([loadTaskDocs(), loadDescVersions()])

@@ -13,6 +13,7 @@ import aiRoutes from './routes/ai.js'
 import searchRoutes from './routes/search.js'
 import workbenchRoutes from './routes/workbench.js'
 import viewRoutes from './routes/views.js'
+import statusFlowRoutes from './routes/task-status-flow.js'
 import taskIoRoutes from './routes/task-io.js'
 import milestoneRoutes from './routes/milestones.js'
 import contributionRoutes from './routes/contribution.js'
@@ -49,6 +50,7 @@ app.use('/api/ai', aiRoutes)
 app.use('/api/search', searchRoutes)
 app.use('/api/workbench', workbenchRoutes)
 app.use('/api', viewRoutes)
+app.use('/api', statusFlowRoutes)
 app.use('/api', taskIoRoutes)
 app.use('/api', milestoneRoutes)
 app.use('/api', contributionRoutes)

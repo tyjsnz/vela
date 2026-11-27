@@ -7,7 +7,8 @@ import { store } from '../store.js'
 const props = defineProps({
   tasks: { type: Array, default: () => [] },
   projectOwnerId: { type: Number, default: null },
-  readOnly: { type: Boolean, default: false }
+  readOnly: { type: Boolean, default: false },
+  flow: { type: Object, default: null }
 })
 const emit = defineEmits(['saved', 'open'])
 
@@ -18,14 +19,23 @@ const dragging = ref(null)
 const saving = ref(false)
 const overKey = ref('')
 
-const STATUS_COLUMNS = [
-  { key: 'todo', label: '未开始', color: '#9aa5b8', droppable: true },
-  { key: 'in_progress', label: '进行中', color: '#2f6bff', droppable: true },
-  { key: 'blocked', label: '受阻', color: '#f56c6c', droppable: true },
-  { key: 'paused', label: '暂停', color: '#E6A23C', droppable: true },
-  { key: 'review', label: '待验收', color: '#b37feb', droppable: false },
-  { key: 'done', label: '已完成', color: '#34c07c', droppable: false }
+const DEFAULT_COLUMNS = [
+  { key: 'todo', label: '未开始', color: '#909399', visible: true, droppable: true },
+  { key: 'in_progress', label: '进行中', color: '#2f6bff', visible: true, droppable: true },
+  { key: 'blocked', label: '受阻', color: '#f56c6c', visible: true, droppable: true },
+  { key: 'paused', label: '暂停', color: '#E6A23C', visible: true, droppable: true }
 ]
+const STATUS_COLUMNS = computed(() => {
+  const flow = props.flow
+  const cols = (flow?.columns?.length ? [...flow.columns].sort((a, b) => a.order - b.order) : DEFAULT_COLUMNS)
+    .filter(c => c.visible !== false)
+    .map(c => ({ key: c.key, label: c.alias || c.label, color: c.color, droppable: c.droppable !== false }))
+  return [
+    ...cols,
+    { key: 'review', label: flow?.systemAliases?.review || '待验收', color: '#b37feb', droppable: false },
+    { key: 'done', label: flow?.systemAliases?.done || '已完成', color: '#34c07c', droppable: false }
+  ]
+})
 const PRIORITY = { high: '高', medium: '中', low: '低' }
 
 const leaves = computed(() => {
@@ -63,7 +73,7 @@ function columnOf(t) {
   return t.status || 'todo'
 }
 const grouped = computed(() => {
-  const map = Object.fromEntries(STATUS_COLUMNS.map(c => [c.key, []]))
+  const map = Object.fromEntries(STATUS_COLUMNS.value.map(c => [c.key, []]))
   filtered.value.forEach(t => map[columnOf(t)].push(t))
   return map
 })

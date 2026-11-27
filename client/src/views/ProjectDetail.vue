@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { get, post, put, del, upload, downloadFile } from '../api.js'
+import { ensureStatusFlow, useStatusFlow, saveStatusFlow, resetStatusFlow } from '../statusFlow.js'
 import { store, isManager, isAdmin } from '../store.js'
 import GanttChart from '../components/GanttChart.vue'
 import TaskDialog from '../components/TaskDialog.vue'
@@ -100,11 +101,11 @@ const groupedDisplayTree = computed(() => {
     else if (mode === 'owner') put(n.owner_id ? String(n.owner_id) : 'unassigned', n)
   })
   let keys = []
-  if (mode === 'status') keys = [...Object.keys(STATUS), 'unknown']
+  if (mode === 'status') keys = [...Object.keys(STATUS.value), 'unknown']
   else if (mode === 'priority') keys = ['high', 'medium', 'low', 'unknown']
   else if (mode === 'owner') keys = [...users.value.map(u => String(u.id)), 'unassigned']
   const label = key => {
-    if (mode === 'status') return STATUS[key]?.label || '未知状态'
+    if (mode === 'status') return STATUS.value[key]?.label || '未知状态'
     if (mode === 'priority') return PRIORITY[key] || '未设置优先级'
     if (key === 'unassigned') return '未指派'
     return users.value.find(u => String(u.id) === key)?.name || '未知成员'
@@ -560,12 +561,30 @@ const money = v => '¥' + Number(v || 0).toLocaleString('zh-CN', { maximumFracti
 
 watch(tsFilter, () => { if (tab.value === 'timesheets') loadTimesheets() })
 
-const STATUS = {
-  todo: { label: '未开始', type: 'info', color: '#909399' },
-  in_progress: { label: '进行中', type: 'primary', color: '#2f6bff' },
-  blocked: { label: '受阻', type: 'danger', color: '#f56c6c' },
-  paused: { label: '暂停', type: 'warning', color: '#E6A23C' },
-  done: { label: '已完成', type: 'success', color: '#34c07c' }
+const { statusMap: STATUS, statusOptions: STATUS_OPTIONS, flow: statusFlow } = useStatusFlow(projectId.value)
+const statusFlowDialog = ref(false)
+const statusFlowDraft = ref(null)
+const statusFlowSaving = ref(false)
+
+function openStatusFlowConfig() {
+  if (!canManage.value) return
+  statusFlowDraft.value = JSON.parse(JSON.stringify(statusFlow.value))
+  statusFlowDialog.value = true
+}
+async function saveStatusFlowConfig() {
+  statusFlowSaving.value = true
+  try {
+    await saveStatusFlow(projectId.value, statusFlowDraft.value)
+    statusFlowDialog.value = false
+    ElMessage.success('状态流配置已保存')
+  } catch (e) { ElMessage.error(e.message) } finally { statusFlowSaving.value = false }
+}
+async function resetStatusFlowConfig() {
+  try {
+    await resetStatusFlow(projectId.value)
+    statusFlowDialog.value = false
+    ElMessage.success('已恢复默认状态流')
+  } catch (e) { ElMessage.error(e.message) }
 }
 const PRIORITY = { high: '高', medium: '中', low: '低' }
 
@@ -666,13 +685,6 @@ function canReport(task) {
   if (task.owner_id === store.user?.id) return true
   return (task.members || []).some(m => m.id === store.user?.id)
 }
-
-const STATUS_OPTIONS = [
-  { value: 'todo', label: '未开始' },
-  { value: 'in_progress', label: '进行中' },
-  { value: 'blocked', label: '受阻' },
-  { value: 'paused', label: '暂停' }
-]
 
 function canChangeTaskStatus(row) {
   return !readOnly.value && canReport(row) && row.is_leaf && row.progress < 100 &&
@@ -795,6 +807,7 @@ function onProjectCommand(cmd) {
   else if (cmd === 'reopen') reopenCurrent()
   else if (cmd === 'delete') trashCurrent()
   else if (cmd === 'save-template') openSaveTemplate()
+  else if (cmd === 'status-flow') openStatusFlowConfig()
 }
 
 function openSaveTemplate() {
@@ -822,6 +835,7 @@ async function load() {
       get(`/projects/${projectId.value}/tasks`)
     ])
     project.value = p
+    ensureStatusFlow(projectId.value, p.status_flow)
     tree.value = t.tree
     try { members.value = await get(`/projects/${projectId.value}/members`) } catch { /* 仅用于判断参与身份 */ }
   } catch (e) {
@@ -1620,7 +1634,8 @@ onBeforeUnmount(() => {
                   <el-dropdown-item v-if="lifecycle === 'completed'" command="archive">归档项目</el-dropdown-item>
                   <el-dropdown-item v-if="lifecycle === 'archived'" command="unarchive">取消归档</el-dropdown-item>
                   <el-dropdown-item v-if="['completed','archived'].includes(lifecycle)" command="reopen">重新打开</el-dropdown-item>
-                  <el-dropdown-item command="save-template" divided>另存为模板</el-dropdown-item>
+                  <el-dropdown-item command="status-flow" divided>任务状态流配置</el-dropdown-item>
+                  <el-dropdown-item command="save-template">另存为模板</el-dropdown-item>
                   <el-dropdown-item v-if="lifecycle !== 'trash'" command="delete">移入回收站</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
@@ -1922,7 +1937,7 @@ onBeforeUnmount(() => {
 
     <!-- 项目级看板 -->
     <div v-show="tab === 'kanban'">
-      <ProjectKanban :tasks="tree" :project-owner-id="project.owner_id" :read-only="readOnly"
+      <ProjectKanban :tasks="tree" :project-owner-id="project.owner_id" :read-only="readOnly" :flow="statusFlow"
                      @saved="refreshAll" @open="openDetail" />
     </div>
 
@@ -2795,6 +2810,52 @@ onBeforeUnmount(() => {
     <IssueDrawer v-model="issueDrawer" :task="currentTask" @saved="refreshAll" />
     <TaskDetail v-model="detailDrawer" :task="currentTask" :editable="writable" :read-only="readOnly" @saved="refreshAll" @edit="openEdit"
                 @open-issues="t => { detailDrawer = false; openIssues(t || currentTask.value) }" />
+
+    <!-- 任务状态流配置 -->
+    <el-dialog v-model="statusFlowDialog" title="任务状态流配置" width="720px" destroy-on-close>
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom:14px"
+                title="仅调整状态显示名、顺序、显隐与允许流转；底层状态不变，「已完成」仍只能通过工时达标后验收产生。" />
+      <div v-if="statusFlowDraft" v-loading="statusFlowSaving">
+        <div class="status-flow-columns">
+          <div v-for="(c, idx) in statusFlowDraft.columns" :key="c.key" class="status-flow-col">
+            <div class="sf-head">
+              <span class="sf-dot" :style="{ background: c.color }"></span>
+              <b>{{ c.key }}</b>
+            </div>
+            <el-input v-model="c.alias" size="small" maxlength="12" placeholder="显示名称" style="margin-top:8px" />
+            <el-color-picker v-model="c.color" size="small" style="margin-top:8px" />
+            <div class="sf-row"><span>显示</span><el-switch v-model="c.visible" size="small" /></div>
+            <div class="sf-row"><span>可拖入</span><el-switch v-model="c.droppable" size="small" /></div>
+            <div class="sf-row"><span>顺序</span>
+              <el-input-number v-model="c.order" size="small" :min="0" :max="20" controls-position="right" style="width:90px" />
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:16px">
+          <div style="font-weight:600;margin-bottom:8px">允许流转（勾选该状态可流转到的目标状态）</div>
+          <div v-for="c in statusFlowDraft.columns" :key="c.key" class="sf-transition">
+            <span class="sf-from">{{ c.alias }}</span>
+            <el-checkbox-group v-model="statusFlowDraft.transitions[c.key]" size="small">
+              <el-checkbox v-for="t in statusFlowDraft.columns" :key="t.key" :label="t.key" :disabled="t.key === c.key">
+                {{ t.alias }}
+              </el-checkbox>
+            </el-checkbox-group>
+          </div>
+        </div>
+        <div style="margin-top:14px">
+          <div style="font-weight:600;margin-bottom:8px">系统状态显示名</div>
+          <div style="display:flex;gap:12px">
+            <span>待验收 <el-input v-model="statusFlowDraft.systemAliases.review" size="small" maxlength="12" style="width:120px" /></span>
+            <span>已完成 <el-input v-model="statusFlowDraft.systemAliases.done" size="small" maxlength="12" style="width:120px" /></span>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="resetStatusFlowConfig">恢复默认</el-button>
+        <el-button @click="statusFlowDialog = false">取消</el-button>
+        <el-button type="primary" :loading="statusFlowSaving" @click="saveStatusFlowConfig">保存</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 项目结项 -->
     <el-dialog v-model="completionDialog" title="项目结项" width="700px" destroy-on-close>

@@ -9,6 +9,7 @@ import { logActivity, ACTIVITY_LABELS } from '../activity.js'
 import { canViewProject, canManageProject, canViewCost, canApproveProject, isProjectParticipant, ensureProjectMember, visibleProjectIds, usersInTenant, ROLE_LABEL } from '../permissions.js'
 import { logAudit } from '../audit.js'
 import { deleteUpload } from '../uploads.js'
+import { getStatusFlow } from '../status-flow.js'
 
 const router = Router()
 router.use(auth())
@@ -183,7 +184,8 @@ router.get('/:id', (req, res) => {
     ...projectStats(db, project),
     lifecycle: projectLifecycle(project),
     lifecycle_label: LIFECYCLE_LABELS[projectLifecycle(project)],
-    read_only: isProjectReadOnly(project)
+    read_only: isProjectReadOnly(project),
+    status_flow: getStatusFlow(db, project.id)
   })
 })
 
@@ -505,7 +507,7 @@ router.get('/:id/stats', (req, res) => {
     delete insights.budget
   }
   res.json({
-    trend, status_count: statusCount, workload, overdue: overdueTasks, upcoming, daily, issues,
+    trend, status_count: statusCount, status_flow: getStatusFlow(db, id), workload, overdue: overdueTasks, upcoming, daily, issues,
     leaf_count: list.length, total_weight: totalWeight,
     cost: costVisible ? { approved: costApproved, pending: costPending, rejected: costRejected } : null,
     cost_visible: costVisible,

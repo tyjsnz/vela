@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import { post, put } from '../api.js'
 import { HOURS_PER_DAY } from '../constants.js'
+import { ensureStatusFlow, useStatusFlow } from '../statusFlow.js'
 
 const props = defineProps({
   modelValue: Boolean,
@@ -23,6 +24,9 @@ const emit = defineEmits(['update:modelValue', 'saved'])
 const form = ref({})
 const saving = ref(false)
 const estimateTouched = ref(false)
+
+const { statusOptions, flow: taskFlow } = useStatusFlow(() => props.project?.id)
+const doneLabel = computed(() => taskFlow.value.systemAliases.done)
 
 const isEdit = computed(() => !!props.task?.id)
 
@@ -154,7 +158,12 @@ function reset() {
   }
 }
 
-watch(() => props.modelValue, v => { if (v) reset() })
+watch(() => props.modelValue, v => {
+  if (v) {
+    ensureStatusFlow(props.project?.id, props.project?.status_flow)
+    reset()
+  }
+})
 
 async function save() {
   if (!form.value.name?.trim()) return ElMessage.warning('请输入任务名称')
@@ -267,11 +276,8 @@ async function save() {
       </el-form-item>
       <el-form-item label="状态">
         <el-select v-model="form.status" style="width:100%">
-          <el-option label="未开始" value="todo" />
-          <el-option label="进行中" value="in_progress" />
-          <el-option label="受阻" value="blocked" />
-          <el-option label="暂停" value="paused" />
-          <el-option label="已完成（需通过验收）" value="done" disabled />
+          <el-option v-for="s in statusOptions" :key="s.value" :label="s.label" :value="s.value" />
+          <el-option :label="`${doneLabel}（需通过验收）`" value="done" disabled />
         </el-select>
       </el-form-item>
       <el-form-item v-if="isEdit" label="当前进度">

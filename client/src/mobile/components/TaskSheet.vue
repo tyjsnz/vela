@@ -1,8 +1,9 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, watch, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { get, post, put } from '../../api.js'
 import { store } from '../../store.js'
+import { ensureStatusFlow, useStatusFlow } from '../../statusFlow.js'
 import ReportSheet from './ReportSheet.vue'
 
 const props = defineProps({ modelValue: Boolean, taskId: [Number, String], projectId: [Number, String] })
@@ -14,15 +15,12 @@ const comment = ref('')
 const posting = ref(false)
 const reportOpen = ref(false)
 
-const STATUS = {
-  todo: '未开始', in_progress: '进行中', blocked: '受阻', paused: '暂停', done: '已完成'
-}
-const STATUS_OPTIONS = [
-  { value: 'todo', label: '未开始' },
-  { value: 'in_progress', label: '进行中' },
-  { value: 'blocked', label: '受阻' },
-  { value: 'paused', label: '暂停' }
-]
+const { statusMap: flowStatusMap, statusOptions: STATUS_OPTIONS } = useStatusFlow(() => props.projectId || detail.value?.project_id)
+const STATUS = computed(() => {
+  const m = {}
+  Object.entries(flowStatusMap.value).forEach(([k, v]) => { m[k] = v.label })
+  return m
+})
 const ISSUE_STATUS = { open: '待处理', in_progress: '处理中', resolved: '待验证', closed: '已关闭', rejected: '已拒绝' }
 const SEVERITY = { critical: '致命', major: '严重', normal: '一般', minor: '建议' }
 const PRIORITY = { high: '高', medium: '中', low: '低' }
@@ -66,7 +64,10 @@ function issueActions(i) {
 async function load() {
   if (!props.taskId) return
   loading.value = true
-  try { detail.value = await get(`/tasks/${props.taskId}`) } catch (e) { ElMessage.error(e.message) }
+  try {
+    detail.value = await get(`/tasks/${props.taskId}`)
+    ensureStatusFlow(props.projectId || detail.value?.project_id)
+  } catch (e) { ElMessage.error(e.message) }
   finally { loading.value = false }
 }
 watch(() => [props.modelValue, props.taskId], v => {
