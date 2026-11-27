@@ -207,6 +207,55 @@ router.post('/projects/:projectId/tasks', (req, res) => {
   res.json({ id: taskId })
 })
 
+/** WBS 拖拽排序 / 调整层级：提交项目下全部任务的有序清单 */
+router.post('/projects/:projectId/tasks/reorder', (req, res) => {
+  const db = req.app.locals.db
+  const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.projectId)
+  if (!project) return res.status(404).json({ message: '项目不存在' })
+  if (!canEdit(db, req.user, project)) return res.status(403).json({ message: '无权调整该项目任务' })
+  if (rejectIfReadOnly(project, res)) return
+  const items = Array.isArray(req.body?.items) ? req.body.items : []
+  const all = db.prepare('SELECT id, parent_id, sort_order, name FROM tasks WHERE project_id = ?').all(project.id)
+  if (!items.length || items.length !== all.length) return res.status(400).json({ message: '任务清单不完整，请刷新后重试' })
+  const byId = new Map(all.map(t => [t.id, t]))
+  const parentOf = new Map()
+  for (const it of items) {
+    const id = Number(it?.id)
+    if (!byId.has(id) || parentOf.has(id)) return res.status(400).json({ message: '任务数据无效，请刷新后重试' })
+    const raw = it.parent_id
+    const pid = raw === null || raw === undefined || raw === '' ? null : Number(raw)
+    if (pid !== null && !byId.has(pid)) return res.status(400).json({ message: '父任务必须属于同一项目' })
+    parentOf.set(id, pid)
+  }
+  // 环检测：每个节点沿 parent_id 向上走，不能回到自身或已经过的节点
+  for (const id of parentOf.keys()) {
+    const seen = new Set()
+    let cur = parentOf.get(id)
+    while (cur !== null) {
+      if (cur === id || seen.has(cur)) return res.status(400).json({ message: '任务层级不能形成循环' })
+      seen.add(cur)
+      cur = parentOf.get(cur)
+    }
+  }
+  const updates = items.map((it, i) => ({ id: Number(it.id), parent_id: parentOf.get(Number(it.id)), sort_order: i + 1 }))
+  const changed = updates.filter(u => u.parent_id !== byId.get(u.id).parent_id || u.sort_order !== byId.get(u.id).sort_order)
+  db.transaction(() => {
+    const stmt = db.prepare("UPDATE tasks SET parent_id = ?, sort_order = ?, updated_at = datetime('now','localtime') WHERE id = ?")
+    updates.forEach(u => stmt.run(u.parent_id, u.sort_order, u.id))
+  })()
+  const first = changed[0]
+  const detail = first
+    ? `调整任务顺序/层级：「${byId.get(first.id).name}」移动到${first.parent_id ? `「${byId.get(first.parent_id).name}」下` : '顶层'}`
+    : '调整任务顺序'
+  logActivity(db, { project_id: project.id, task_id: first?.id || null, user_id: req.user.id, action: 'task.reorder', detail })
+  logAudit(db, req, 'task.reorder', {
+    target_type: 'task', target_id: first?.id || null, detail,
+    before: Object.fromEntries(changed.map(u => [u.id, { parent_id: byId.get(u.id).parent_id, sort_order: byId.get(u.id).sort_order }])),
+    after: Object.fromEntries(changed.map(u => [u.id, { parent_id: u.parent_id, sort_order: u.sort_order }]))
+  })
+  res.json({ message: '顺序已保存', updated: updates.length })
+})
+
 router.get('/tasks/:id', (req, res) => {
   const db = req.app.locals.db
   const found = projectOf(db, req.params.id)

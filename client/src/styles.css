@@ -343,6 +343,24 @@ html, body, #app {
 .wbs-table .wbs-parent-row .task-name { gap: 8px; }
 .wbs-table .task-name { display: inline-flex; vertical-align: middle; max-width: calc(100% - 22px); }
 .wbs-table .wbs-leaf-row .task-name { padding-left: 2px; }
+/* WBS 拖拽排序 / 调整层级 */
+.wbs-table .task-name[draggable="true"] { cursor: grab; }
+.wbs-table .task-name[draggable="true"]:active { cursor: grabbing; }
+.wbs-table .wbs-drag-handle { color: #a3adbd; flex-shrink: 0; }
+.wbs-table .wbs-drag-handle:hover { color: #2f6bff; }
+.wbs-table .wbs-dragging-row > td.el-table__cell { opacity: .45; }
+.wbs-table .wbs-drop-before > td.el-table__cell { box-shadow: inset 0 2px 0 #2f6bff !important; }
+.wbs-table .wbs-drop-after > td.el-table__cell { box-shadow: inset 0 -2px 0 #2f6bff !important; }
+.wbs-table .wbs-drop-inside > td.el-table__cell {
+  background: #eaf1ff !important;
+  box-shadow: inset 0 0 0 1px #2f6bff !important;
+}
+.wbs-root-drop {
+  margin-top: 8px; padding: 8px 12px; border: 1px dashed #b9c9e8; border-radius: 6px;
+  color: #6b778c; font-size: 12px; background: #fafcff; cursor: default;
+  display: flex; align-items: center; gap: 6px; transition: all .16s;
+}
+.wbs-root-drop.active { border-color: #2f6bff; background: #eaf1ff; color: #2f6bff; }
 
 /* 甘特图里程碑标记 */
 .gantt-legend .lg-milestone { color: #b37feb; font-style: normal; font-size: 11px; }

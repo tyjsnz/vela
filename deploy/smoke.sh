@@ -37,8 +37,10 @@ else
 fi
 
 echo "== 4. 前端页面 =="
-curl -fsS --max-time 15 "$BASE/" | grep -q '<div id="app">' || fail "首页内容异常"
-ok "前端页面正常"
+# 生产根路径为宣传站，应用入口在企业专属路径下
+APP_PAGE=$(curl -fsS --max-time 15 "$BASE/e/default/login") || fail "应用入口不可访问"
+echo "$APP_PAGE" | grep -q '/assets/' || fail "应用入口内容异常"
+ok "应用入口正常"
 
 echo "== 5. 企业专属入口 =="
 CFG=$(curl -fsS --max-time 15 "$BASE/api/auth/config") || fail "登录配置接口失败"

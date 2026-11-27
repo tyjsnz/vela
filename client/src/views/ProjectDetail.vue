@@ -795,8 +795,129 @@ function collapseAllRows() {
   ;[...parentRows.value].reverse().forEach(r => treeTableRef.value?.toggleRowExpansion(r, false))
 }
 
+/* ---------- WBS 拖拽排序 / 调整层级 ---------- */
+const dragTask = ref(null)
+const dropTarget = ref(null)
+const dragSaving = ref(false)
+// 筛选或自定义排序会改变展示顺序，此时拖拽无法准确映射回真实顺序
+const dragEnabled = computed(() => writable.value && !hasFilters.value && taskFilters.value.sort === 'default')
 
-const wbsRowClass = ({ row }) => (row.children?.length ? 'wbs-parent-row' : 'wbs-leaf-row')
+function findNodeInfo(nodes, id, parent = null) {
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i]
+    if (n.id === id) return { node: n, siblings: nodes, index: i, parent }
+    if (n.children?.length) {
+      const hit = findNodeInfo(n.children, id, n)
+      if (hit) return hit
+    }
+  }
+  return null
+}
+function containsId(node, id) {
+  return node?.id === id || (node?.children || []).some(c => containsId(c, id))
+}
+function rowIdFromEvent(e) {
+  const tr = e.target?.closest?.('tr.el-table__row')
+  if (!tr) return null
+  const m = /(?:^|\s)wbs-row-(\d+)(?:\s|$)/.exec(tr.className || '')
+  return m ? Number(m[1]) : null
+}
+function onDragStart(e, row) {
+  if (!dragEnabled.value || dragSaving.value) { e.preventDefault(); return }
+  dragTask.value = { id: row.id, name: row.name }
+  e.dataTransfer.effectAllowed = 'move'
+  e.dataTransfer.setData('text/plain', String(row.id))
+}
+function onDragOver(e) {
+  if (!dragTask.value || dragSaving.value) return
+  const tr = e.target?.closest?.('tr.el-table__row')
+  const targetId = rowIdFromEvent(e)
+  if (!tr || !targetId || targetId === dragTask.value.id) {
+    dropTarget.value = null
+    return
+  }
+  const target = findNodeInfo(tree.value, targetId)
+  if (!target) { dropTarget.value = null; return }
+  const rect = tr.getBoundingClientRect()
+  const ratio = (e.clientY - rect.top) / (rect.height || 1)
+  const position = ratio < 0.3 ? 'before' : ratio > 0.7 ? 'after' : 'inside'
+  const newParentId = position === 'inside' ? targetId : (target.parent?.id ?? null)
+  const dragNode = findNodeInfo(tree.value, dragTask.value.id)?.node
+  if (newParentId === dragTask.value.id || containsId(dragNode, newParentId)) {
+    dropTarget.value = null
+    e.dataTransfer.dropEffect = 'none'
+    return
+  }
+  dropTarget.value = { id: targetId, position }
+  e.dataTransfer.dropEffect = 'move'
+}
+function onRootDragOver(e) {
+  if (!dragTask.value || dragSaving.value) return
+  dropTarget.value = { id: '__root__' }
+  e.dataTransfer.dropEffect = 'move'
+}
+function onDragLeave(e) {
+  if (e.currentTarget?.contains?.(e.relatedTarget)) return
+  dropTarget.value = null
+}
+function onDragEnd() {
+  dragTask.value = null
+  dropTarget.value = null
+}
+async function onDrop() {
+  const task = dragTask.value
+  const target = dropTarget.value
+  if (!task || !target || dragSaving.value) { onDragEnd(); return }
+  dragSaving.value = true
+  const dragInfo = findNodeInfo(tree.value, task.id)
+  if (!dragInfo) { onDragEnd(); dragSaving.value = false; return }
+  const targetInfo = target.id === '__root__' ? null : findNodeInfo(tree.value, target.id)
+  const newParentId = target.id === '__root__' ? null
+    : target.position === 'inside' ? target.id : (targetInfo?.parent?.id ?? null)
+  const targetName = target.id === '__root__' ? '顶层' : (targetInfo?.node.name || '')
+  try {
+    // 先本地移动给出即时反馈；保存失败时由 load() 回滚
+    const [moved] = dragInfo.siblings.splice(dragInfo.index, 1)
+    if (target.id === '__root__') {
+      tree.value.push(moved)
+    } else if (target.position === 'inside') {
+      if (!targetInfo.node.children) targetInfo.node.children = []
+      targetInfo.node.children.push(moved)
+    } else {
+      targetInfo.siblings.splice(targetInfo.index + (target.position === 'after' ? 1 : 0), 0, moved)
+    }
+    moved.parent_id = newParentId
+    const items = []
+    const walk = (nodes, parentId) => nodes.forEach(n => {
+      items.push({ id: n.id, parent_id: parentId })
+      walk(n.children || [], n.id)
+    })
+    walk(tree.value, null)
+    await post(`/projects/${projectId.value}/tasks/reorder`, { items })
+    ElMessage.success(target.id === '__root__' ? `已将「${task.name}」移到顶层`
+      : target.position === 'inside' ? `已将「${task.name}」移到「${targetName}」下`
+        : `已调整「${task.name}」的顺序`)
+    onDragEnd()
+    await refreshAll()
+    await nextTick()
+    expandAllRows()
+  } catch (e) {
+    ElMessage.error(e.message || '保存排序失败')
+    await load()
+    onDragEnd()
+    await nextTick()
+    expandAllRows()
+  } finally {
+    dragSaving.value = false
+  }
+}
+
+const wbsRowClass = ({ row }) => {
+  const classes = [row.children?.length ? 'wbs-parent-row' : 'wbs-leaf-row', `wbs-row-${row.id}`]
+  if (dragTask.value?.id === row.id) classes.push('wbs-dragging-row')
+  if (dropTarget.value?.id === row.id) classes.push(`wbs-drop-${dropTarget.value.position}`)
+  return classes.join(' ')
+}
 
 async function loadUsers() {
   try { users.value = await get('/users/options') } catch { /* 忽略 */ }
@@ -1186,8 +1307,8 @@ async function onGanttRange({ task, start_date, end_date }) {
   }
 }
 
-function refreshAll() {
-  load()
+async function refreshAll() {
+  await load()
   loadMilestones()
   loadRequirements()
   if (statsLoaded.value) loadStats()
@@ -1533,7 +1654,7 @@ onBeforeUnmount(() => {
       <div class="card-title">
         <span>任务分解（WBS）</span>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <span class="sub">父任务进度由子任务按工期加权自动计算 · 点击左侧箭头展开/收起</span>
+          <span class="sub">父任务进度由子任务按工期加权自动计算 · 点击左侧箭头展开/收起<template v-if="dragEnabled"> · 按住任务名称拖拽：上/下边缘同级排序，中间放入子任务</template><template v-else-if="writable && !readOnly"> · 清除筛选并选择「默认排序」后可拖拽排序/调整层级</template></span>
           <el-button-group size="small">
             <el-button @click="expandAllRows">展开全部</el-button>
             <el-button @click="collapseAllRows">收起全部</el-button>
@@ -1590,12 +1711,15 @@ onBeforeUnmount(() => {
           <input ref="importInput" type="file" accept=".xlsx,.xlsm,.csv,text/csv" style="display:none" @change="onImportFile" />
         </div>
       </div>
+      <div class="wbs-drop-zone" @dragover.prevent="onDragOver" @dragleave="onDragLeave" @drop.prevent="onDrop">
       <el-table ref="treeTableRef" :data="displayTree" row-key="id" class="wbs-table" default-expand-all
                 :row-class-name="wbsRowClass" :tree-props="{ children: 'children' }"
                 :header-cell-style="{ background: '#fafbfe', color: '#6b778c', fontWeight: 500 }" size="small">
         <el-table-column label="任务名称" min-width="240">
           <template #default="{ row }">
-            <div class="task-name">
+            <div class="task-name" :draggable="dragEnabled && !dragSaving"
+                 @dragstart="onDragStart($event, row)" @dragend="onDragEnd">
+              <el-icon v-if="dragEnabled" class="wbs-drag-handle" :size="13" title="拖拽排序/调整层级"><Rank /></el-icon>
               <el-icon v-if="!row.is_leaf" :size="14" style="color:#2f6bff;flex-shrink:0">
                 <FolderOpened />
               </el-icon>
@@ -1722,6 +1846,11 @@ onBeforeUnmount(() => {
           </template>
         </el-table-column>
       </el-table>
+      </div>
+      <div v-if="dragTask && dragEnabled" class="wbs-root-drop" :class="{ active: dropTarget?.id === '__root__' }"
+           @dragover.prevent="onRootDragOver" @drop.prevent="onDrop">
+        <el-icon><Top /></el-icon> 拖到此处提升为顶层任务
+      </div>
       <div v-if="!tree.length" class="empty">
         还没有任务<template v-if="canManage">，点击右上角「新建任务」开始拆分项目</template>
       </div>
