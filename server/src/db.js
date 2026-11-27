@@ -342,12 +342,29 @@ CREATE TABLE IF NOT EXISTS im_push_logs (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
+-- MCP 专用访问令牌：明文仅创建时展示一次，库内只存 SHA-256
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name         TEXT NOT NULL,
+  token_prefix TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,
+  scopes       TEXT NOT NULL DEFAULT '[]',
+  token_version INTEGER NOT NULL DEFAULT 0,
+  expires_at   TEXT,
+  last_used_at TEXT,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  revoked_at   TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_owner ON tasks(owner_id);
 CREATE INDEX IF NOT EXISTS idx_attach_task ON task_attachments(task_id);
 CREATE INDEX IF NOT EXISTS idx_logs_date ON daily_logs(date);
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(to_user, is_read);
 CREATE INDEX IF NOT EXISTS idx_im_push_created ON im_push_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_mcp_token_user ON mcp_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_mcp_token_hash ON mcp_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_comments_task ON task_comments(task_id);
 CREATE INDEX IF NOT EXISTS idx_activities_project ON activities(project_id, id);
 CREATE INDEX IF NOT EXISTS idx_sprints_project ON sprints(project_id);
@@ -518,7 +535,7 @@ const TENANT_TABLES = [
   'task_issues', 'requirements', 'project_templates', 'milestones',
   'daily_logs', 'task_attachments', 'task_comments', 'document_folders',
   'documents', 'document_versions', 'task_description_versions',
-  'activities', 'sprints', 'risks', 'notifications', 'im_push_logs'
+  'activities', 'sprints', 'risks', 'notifications', 'im_push_logs', 'mcp_tokens'
 ]
 
 const tenantAdded = {}

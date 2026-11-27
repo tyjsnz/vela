@@ -77,7 +77,7 @@ function closureChecks(db, project) {
   }
 }
 
-function projectStats(db, project) {
+export function projectStats(db, project) {
   const tasks = db.prepare('SELECT * FROM tasks WHERE project_id = ?').all(project.id)
   // 叶子任务进度以工时为准，避免缓存进度与工时不一致
   const hourRows = db.prepare(`

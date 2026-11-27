@@ -14,6 +14,7 @@ const routes = [
   { path: '/requirements', name: 'requirement-pool', component: () => import('./views/RequirementPool.vue') },
   { path: '/members', name: 'members', component: () => import('./views/Members.vue') },
   { path: '/settings', name: 'settings', component: () => import('./views/SystemSettings.vue') },
+  { path: '/mcp-tokens', name: 'mcp-tokens', component: () => import('./views/McpTokens.vue') },
   { path: '/recycle-bin', name: 'recycle-bin', component: () => import('./views/RecycleBin.vue') },
   { path: '/audit', name: 'audit', component: () => import('./views/AuditLog.vue') },
   { path: '/help', name: 'help', component: () => import('./views/Help.vue') },

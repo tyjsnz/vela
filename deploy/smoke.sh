@@ -60,5 +60,11 @@ PLAT_DENY=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$BASE/api/plat
 [ "$PLAT_DENY" = "401" ] || fail "平台接口未鉴权返回 HTTP $PLAT_DENY"
 ok "平台接口要求平台登录态"
 
+echo "== 7. MCP 端点 =="
+MCP_DENY=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -X POST "$BASE/mcp" \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{}')
+[ "$MCP_DENY" = "401" ] || fail "MCP 端点未鉴权返回 HTTP $MCP_DENY"
+ok "MCP 端点要求专用令牌"
+
 echo
 echo "全部通过：$BASE"

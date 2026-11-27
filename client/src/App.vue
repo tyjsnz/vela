@@ -28,6 +28,7 @@ const menus = computed(() => {
   if (isManager()) list.push({ path: '/capacity', icon: 'DataAnalysis', label: '资源负载' })
   if (isManager()) list.push({ path: '/pmo', icon: 'DataLine', label: 'PMO 看板' })
   if (isManager()) list.push({ path: '/requirements', icon: 'Tickets', label: '需求池' })
+  list.push({ path: '/mcp-tokens', icon: 'Connection', label: 'MCP 令牌' })
   if (isAdmin()) list.push({ path: '/members', icon: 'User', label: '成员管理' })
   if (isAdmin()) list.push({ path: '/settings', icon: 'Setting', label: '系统设置' })
   if (isAdmin()) list.push({ path: '/recycle-bin', icon: 'Delete', label: '回收站' })
