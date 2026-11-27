@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { auth } from '../auth.js'
 import { today, addDays } from '../utils.js'
 import { visibleProjectIds } from '../permissions.js'
+import { pushImEvent } from '../im.js'
 
 const router = Router()
 router.use(auth())
@@ -54,6 +55,7 @@ router.post('/scan', (req, res) => {
   const insert = db.prepare('INSERT INTO notifications (project_id, task_id, from_user, to_user, type, message) VALUES (?,?,?,?,?,?)')
   let created = 0
   const targets = new Set()
+  const pushedIm = new Set()
   tasks.forEach(t => {
     const recipients = new Set()
     if (t.owner_id) recipients.add(t.owner_id)
@@ -69,6 +71,11 @@ router.post('/scan', (req, res) => {
         : `【临期】项目「${t.project_name}」任务「${t.name}」将于 ${t.end_date} 到期，当前进度 ${t.progress}%，请加快推进`
       insert.run(t.project_id, t.id, req.user.id, uid, 'overdue', msg)
       created++
+      // 群机器人按任务推一次，避免同一任务多个负责人造成刷屏
+      if (!pushedIm.has(t.id)) {
+        pushedIm.add(t.id)
+        pushImEvent(db, overdue ? 'overdue' : 'remind', { text: msg, project_id: t.project_id, task_id: t.id })
+      }
     })
   })
   res.json({ message: `已生成 ${created} 条督促提醒`, created })

@@ -329,11 +329,25 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS im_push_logs (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  event      TEXT NOT NULL,
+  title      TEXT NOT NULL,
+  message    TEXT NOT NULL,
+  provider   TEXT NOT NULL,
+  status     TEXT NOT NULL DEFAULT 'success' CHECK (status IN ('success','failed')),
+  error      TEXT DEFAULT '',
+  project_id INTEGER,
+  task_id    INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_owner ON tasks(owner_id);
 CREATE INDEX IF NOT EXISTS idx_attach_task ON task_attachments(task_id);
 CREATE INDEX IF NOT EXISTS idx_logs_date ON daily_logs(date);
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(to_user, is_read);
+CREATE INDEX IF NOT EXISTS idx_im_push_created ON im_push_logs(created_at);
 CREATE INDEX IF NOT EXISTS idx_comments_task ON task_comments(task_id);
 CREATE INDEX IF NOT EXISTS idx_activities_project ON activities(project_id, id);
 CREATE INDEX IF NOT EXISTS idx_sprints_project ON sprints(project_id);
@@ -504,7 +518,7 @@ const TENANT_TABLES = [
   'task_issues', 'requirements', 'project_templates', 'milestones',
   'daily_logs', 'task_attachments', 'task_comments', 'document_folders',
   'documents', 'document_versions', 'task_description_versions',
-  'activities', 'sprints', 'risks', 'notifications'
+  'activities', 'sprints', 'risks', 'notifications', 'im_push_logs'
 ]
 
 const tenantAdded = {}
@@ -637,6 +651,36 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_t_notif_user ON notifications(tenant_id, to_user, is_read);
 `)
 
+/**
+ * notifications.type 旧 CHECK 只允许 remind/overdue/issue/mention，
+ * 评论通知新增 'comment' 类型，需重建表放开约束（幂等）。
+ * 必须在视图创建之前重建，否则 DROP TABLE 会使 t_notifications 视图失效。
+ */
+function notificationsTypeSql() {
+  return String(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='notifications'").get()?.sql || '')
+}
+if (!notificationsTypeSql().includes("'comment'")) {
+  db.exec(`
+    CREATE TABLE notifications_new (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id  INTEGER NOT NULL DEFAULT 1,
+      project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+      task_id    INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+      from_user  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      to_user    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type       TEXT NOT NULL DEFAULT 'remind' CHECK (type IN ('remind','overdue','issue','mention','comment')),
+      message    TEXT NOT NULL,
+      is_read    INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    INSERT INTO notifications_new (id, tenant_id, project_id, task_id, from_user, to_user, type, message, is_read, created_at)
+      SELECT id, tenant_id, project_id, task_id, from_user, to_user, type, message, is_read, created_at FROM notifications;
+    DROP TABLE notifications;
+    ALTER TABLE notifications_new RENAME TO notifications;
+    CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(to_user, is_read);
+  `)
+}
+
 /* 视图 + 触发器：SELECT/UPDATE/DELETE 自动限定当前企业 */
 db.function('pm_tenant', () => currentTenantId())
 const VIEW_MAP = Object.fromEntries(TENANT_TABLES.map(t => [t, `t_${t}`]))
@@ -719,35 +763,6 @@ if (needsLogsRebuild()) {
     ALTER TABLE daily_logs_new RENAME TO daily_logs;
     CREATE INDEX IF NOT EXISTS idx_logs_date ON daily_logs(date);
     CREATE INDEX IF NOT EXISTS idx_logs_task ON daily_logs(task_id);
-  `)
-}
-
-/**
- * notifications.type 旧 CHECK 只允许 remind/overdue/issue/mention，
- * 评论通知新增 'comment' 类型，需重建表放开约束（幂等）。
- */
-function notificationsTypeSql() {
-  return String(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='notifications'").get()?.sql || '')
-}
-if (!notificationsTypeSql().includes("'comment'")) {
-  db.exec(`
-    CREATE TABLE notifications_new (
-      id         INTEGER PRIMARY KEY AUTOINCREMENT,
-      tenant_id  INTEGER NOT NULL DEFAULT 1,
-      project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
-      task_id    INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
-      from_user  INTEGER REFERENCES users(id) ON DELETE SET NULL,
-      to_user    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      type       TEXT NOT NULL DEFAULT 'remind' CHECK (type IN ('remind','overdue','issue','mention','comment')),
-      message    TEXT NOT NULL,
-      is_read    INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
-    );
-    INSERT INTO notifications_new (id, tenant_id, project_id, task_id, from_user, to_user, type, message, is_read, created_at)
-      SELECT id, tenant_id, project_id, task_id, from_user, to_user, type, message, is_read, created_at FROM notifications;
-    DROP TABLE notifications;
-    ALTER TABLE notifications_new RENAME TO notifications;
-    CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(to_user, is_read);
   `)
 }
 

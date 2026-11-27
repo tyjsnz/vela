@@ -11,6 +11,7 @@ import { rejectIfReadOnly, READ_ONLY_MESSAGE } from '../lifecycle.js'
 import { canViewProject, canManageProject, canReportTask, canApproveProject, canViewCost, isProjectParticipant, syncTaskAssignees, usersInTenant } from '../permissions.js'
 import { logAudit } from '../audit.js'
 import { uploadDir, uploadPath, deleteUpload } from '../uploads.js'
+import { pushImEvent } from '../im.js'
 
 /** 修复 multipart 文件名的中文乱码（浏览器以 UTF-8 字节发送，busboy 按 latin1 解码） */
 function fixName(name) {
@@ -599,6 +600,10 @@ router.post('/tasks/:id/comments', (req, res) => {
       ? `${req.user.name} 在「${found.task.name}」的评论中 @了你：${content.slice(0, 60)}`
       : `${req.user.name} 在「${found.task.name}」中评论：${content.slice(0, 60)}`
   ))
+  pushImEvent(db, 'comment', {
+    text: `${req.user.name} 在「${found.task.name}」中评论：${content.slice(0, 60)}`,
+    project_id: found.project.id, task_id: found.task.id
+  })
   res.json({ id: info.lastInsertRowid, mentioned: mentioned.map(u => u.id) })
 })
 
@@ -721,6 +726,13 @@ router.post('/tasks/:id/progress', (req, res) => {
     note
   )
 
+  if (approval === 'pending' && project.owner_id && project.owner_id !== req.user.id) {
+    pushImEvent(db, 'approval', {
+      text: `${req.user.name} 在项目「${project.name}」的「${task.name}」填报 ${dayHours}h，等待工时审批（${date}）`,
+      project_id: project.id, task_id: task.id
+    })
+  }
+
   const total = taskHours(db, task.id)
   const estimate = Number(task.estimate_hours) || 0
   const full = estimate > 0 && total >= estimate
@@ -739,9 +751,10 @@ router.post('/tasks/:id/progress', (req, res) => {
       reviewState = 'pending'
       reviewMsg = '，已提交验收，等待项目经理确认'
       if (!wasPending && project.owner_id && project.owner_id !== req.user.id) {
+        const reviewText = `${req.user.name} 已填满「${task.name}」的预估工时（${total}/${estimate}h），请验收确认`
         db.prepare('INSERT INTO notifications (project_id, task_id, from_user, to_user, type, message) VALUES (?,?,?,?,?,?)')
-          .run(project.id, task.id, req.user.id, project.owner_id, 'mention',
-            `${req.user.name} 已填满「${task.name}」的预估工时（${total}/${estimate}h），请验收确认`)
+          .run(project.id, task.id, req.user.id, project.owner_id, 'mention', reviewText)
+        pushImEvent(db, 'review', { text: reviewText, project_id: project.id, task_id: task.id })
       }
     }
   } else if (!full && reviewState === 'pending') {
@@ -945,6 +958,7 @@ router.post('/tasks/:id/issues', (req, res) => {
   const msg = `任务「${found.task.name}」新增${severity === 'critical' ? '致命' : severity === 'major' ? '严重' : ''}缺陷：${content.slice(0, 60)}`
   const stmt = db.prepare('INSERT INTO notifications (project_id, task_id, from_user, to_user, type, message) VALUES (?,?,?,?,?,?)')
   recipients.forEach(uid => stmt.run(found.project.id, found.task.id, req.user.id, uid, 'issue', msg))
+  pushImEvent(db, 'issue', { text: msg, project_id: found.project.id, task_id: found.task.id })
   logActivity(db, { project_id: found.project.id, task_id: found.task.id, user_id: req.user.id, action: 'issue.add', detail: `登记缺陷「${content.slice(0, 60)}」（${severity}）` })
   logAudit(db, req, 'issue.create', { target_type: 'task', target_id: found.task.id, detail: `登记缺陷「${content.slice(0, 40)}」`, after: { severity, priority, assignee_id, due_date } })
   res.json({ id: info.lastInsertRowid })
@@ -1027,6 +1041,7 @@ router.post('/tasks/:id/remind', (req, res) => {
   const msg = (req.body?.message || `【催办】任务「${task.name}」当前进度 ${task.progress}%，计划截止 ${task.end_date}${criticalHint}，请尽快推进并更新进度`)
   const stmt = db.prepare('INSERT INTO notifications (project_id, task_id, from_user, to_user, type, message) VALUES (?,?,?,?,?,?)')
   recipients.forEach(uid => stmt.run(project.id, task.id, req.user.id, uid, 'remind', msg))
+  pushImEvent(db, 'remind', { text: msg, project_id: project.id, task_id: task.id })
   logActivity(db, { project_id: project.id, task_id: task.id, user_id: req.user.id, action: 'remind', detail: `催办「${task.name}」给 ${recipients.size} 人` })
   res.json({ message: `已催办 ${recipients.size} 人`, critical: !!sched?.critical })
 })

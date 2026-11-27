@@ -2,6 +2,7 @@ import { today, addDays, fmtDate } from './utils.js'
 import { progressAtDate, projectProgress } from './progress.js'
 import { purgeExpired } from './trash.js'
 import { withTenant } from './tenant.js'
+import { pushImEvent } from './im.js'
 
 /* ================== 配置 ================== */
 
@@ -52,9 +53,10 @@ function once(db, job, date, key, fn) {
   return tx()
 }
 
-function notify(db, { project_id, task_id = null, from_user = null, to_user, type = 'remind', message }) {
+function notify(db, { project_id, task_id = null, from_user = null, to_user, type = 'remind', message, im_event = null }) {
   db.prepare('INSERT INTO notifications (project_id, task_id, from_user, to_user, type, message) VALUES (?,?,?,?,?,?)')
     .run(project_id, task_id, from_user, to_user, type, message)
+  if (im_event) pushImEvent(db, im_event, { title: null, text: message, project_id, task_id })
 }
 
 /* ================== 每日未上报 / 逾期提醒 ================== */
@@ -94,7 +96,7 @@ export function runDailyReminders(db, { force = false } = {}) {
       const more = list.length > 3 ? ` 等 ${list.length} 项` : ''
       const ok = once(db, 'daily_unreported', date, `${p.id}:${uid}`, () => {
         notify(db, {
-          project_id: p.id, from_user: p.owner_id, to_user: uid,
+          project_id: p.id, from_user: p.owner_id, to_user: uid, im_event: 'daily',
           message: `【今日未上报】项目「${p.name}」有 ${list.length} 项任务尚未填报工时：${names}${more}。请到「我的任务」完成今日上报。`
         })
       })
@@ -110,7 +112,7 @@ export function runDailyReminders(db, { force = false } = {}) {
         const ok = once(db, 'daily_overdue', date, `${p.id}:${p.owner_id}`, () => {
           notify(db, {
             project_id: p.id, from_user: null, to_user: p.owner_id,
-            type: 'overdue',
+            type: 'overdue', im_event: 'overdue',
             message: `【逾期提醒】项目「${p.name}」当前有 ${overdue.length} 项逾期任务：${names}${more}。请安排处理或调整排期。`
           })
         })
@@ -150,7 +152,7 @@ export function runWeeklyReports(db, { force = false } = {}) {
     const delta = Math.round((progressEnd - progressStart) * 10) / 10
     const ok = once(db, 'weekly_report', weekStart, `${p.id}:${p.owner_id}`, () => {
       notify(db, {
-        project_id: p.id, from_user: null, to_user: p.owner_id,
+        project_id: p.id, from_user: null, to_user: p.owner_id, im_event: 'weekly',
         message: `【项目周报】${weekStart} ~ ${weekEnd}｜项目「${p.name}」进度 ${progressStart}% → ${progressEnd}%（${delta >= 0 ? '+' : ''}${delta}%），本周完成 ${doneThisWeek} 项，逾期 ${overdue} 项，高风险 ${highRisks} 个，待审工时 ${pendingTs} 条。可在「项目周报」查看完整报告。`
       })
     })

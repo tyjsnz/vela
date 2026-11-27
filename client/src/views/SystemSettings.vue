@@ -2,7 +2,7 @@
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { get, put, post } from '../api.js'
+import { get, put, post, del } from '../api.js'
 
 const router = useRouter()
 const loading = ref(true)
@@ -23,6 +23,10 @@ const lastError = ref(null)
 const jobSettings = ref(null)
 const jobSaving = ref(false)
 const jobRunning = ref(false)
+const imSettings = ref(null)
+const imForm = ref({ webhook: '' })
+const imSaving = ref(false)
+const imTesting = ref(false)
 const trashSetting = ref(null)
 const trashSaving = ref(false)
 const initRunning = ref(false)
@@ -35,10 +39,12 @@ const keyPlaceholder = computed(() =>
 async function load() {
   loading.value = true
   try {
-    const [s, u, j, t] = await Promise.all([get('/ai/settings'), get('/ai/usage'), get('/jobs/settings'), get('/system/settings')])
+    const [s, u, j, t, im] = await Promise.all([get('/ai/settings'), get('/ai/usage'), get('/jobs/settings'), get('/system/settings'), get('/im/settings')])
     settings.value = s
     jobSettings.value = j
     trashSetting.value = t
+    imSettings.value = im
+    imForm.value.webhook = ''
     usage.value = u
     lastError.value = s.last_error
     form.value = {
@@ -116,6 +122,69 @@ async function runJob(job) {
     ElMessage.error(e.message)
   } finally {
     jobRunning.value = false
+  }
+}
+
+async function saveIm() {
+  if (!imSettings.value) return
+  imSaving.value = true
+  try {
+    const payload = {
+      enabled: imSettings.value.enabled,
+      provider: imSettings.value.provider,
+      events: imSettings.value.events,
+      at_all: imSettings.value.at_all,
+      base_url: imSettings.value.base_url
+    }
+    if (imForm.value.webhook) payload.webhook = imForm.value.webhook
+    const res = await put('/im/settings', payload)
+    imSettings.value = { ...imSettings.value, ...res }
+    imForm.value.webhook = ''
+    ElMessage.success('IM 机器人配置已保存')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    imSaving.value = false
+  }
+}
+
+async function testIm() {
+  imTesting.value = true
+  try {
+    const payload = { provider: imSettings.value?.provider }
+    if (imForm.value.webhook) payload.webhook = imForm.value.webhook
+    const res = await post('/im/test', payload)
+    if (res.ok) ElMessage.success(res.message || '测试消息已发送')
+    else ElMessage.error(res.message || '发送失败')
+    imSettings.value = await get('/im/settings')
+    imForm.value.webhook = ''
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    imTesting.value = false
+  }
+}
+
+async function clearImWebhook() {
+  try {
+    await ElMessageBox.confirm('清除后 IM 推送将停用，直到重新填写 Webhook。确认清除？', '清除 Webhook', { type: 'warning' })
+    const res = await put('/im/settings', { clear_webhook: true })
+    imSettings.value = { ...imSettings.value, ...res }
+    imForm.value.webhook = ''
+    ElMessage.success('Webhook 已清除')
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message || '操作失败')
+  }
+}
+
+async function clearImLogs() {
+  try {
+    await ElMessageBox.confirm('清空全部 IM 推送记录？配置不受影响。', '清空推送记录', { type: 'warning' })
+    await del('/im/logs')
+    imSettings.value = await get('/im/settings')
+    ElMessage.success('推送记录已清空')
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message || '操作失败')
   }
 }
 
@@ -383,6 +452,75 @@ onMounted(load)
         </el-table>
       </div>
     </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">
+        <span>IM 机器人通知</span>
+        <span class="sub">企业微信 / 飞书 / 钉钉群机器人 · Webhook 加密存储</span>
+      </div>
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom:16px">
+        <template #title>
+          把催办、审批、验收、逾期、未上报与周报推送到团队群。先在群中添加自定义机器人并复制 Webhook；填写「应用访问地址」后消息会附带直达任务的链接，例如 https://prj.flacn.net/e/default 。
+        </template>
+      </el-alert>
+      <el-form label-width="120px" style="max-width:840px" v-if="imSettings">
+        <el-form-item label="启用推送">
+          <el-switch v-model="imSettings.enabled" active-text="开启" inactive-text="关闭" />
+        </el-form-item>
+        <el-form-item label="机器人类型">
+          <el-select v-model="imSettings.provider" style="width:230px">
+            <el-option v-for="p in imSettings.providers" :key="p.value" :label="p.label" :value="p.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="Webhook 地址">
+          <div style="display:flex;gap:8px;width:100%">
+            <el-input v-model="imForm.webhook" type="password" show-password
+                      :placeholder="imSettings.has_webhook ? `已配置（${imSettings.webhook_mask}），留空不修改` : '粘贴机器人 Webhook 地址'"
+                      style="flex:1" />
+            <el-button v-if="imSettings.has_webhook" @click="clearImWebhook">清除</el-button>
+          </div>
+          <div class="hint">仅保存在服务端并加密，接口只返回掩码。</div>
+        </el-form-item>
+        <el-form-item label="应用访问地址">
+          <el-input v-model="imSettings.base_url" placeholder="https://prj.flacn.net/e/default" />
+          <div class="hint">填写后消息附带「查看详情」直达链接；留空则不附加。</div>
+        </el-form-item>
+        <el-form-item label="推送事件">
+          <el-checkbox-group v-model="imSettings.events" class="im-events">
+            <el-checkbox v-for="e in imSettings.all_events" :key="e.key" :value="e.key" :label="e.label" />
+          </el-checkbox-group>
+          <div class="hint">按事件勾选；评论与 @ 提及默认关闭，避免群消息过吵。</div>
+        </el-form-item>
+        <el-form-item label="@全体成员">
+          <el-switch v-model="imSettings.at_all" />
+          <div class="hint">企业微信/钉钉按机器人能力 @all；飞书以文字提示代替。</div>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :loading="imSaving" @click="saveIm">保存配置</el-button>
+          <el-button :loading="imTesting" @click="testIm">发送测试消息</el-button>
+          <span class="hint" style="margin-left:10px">今日已推送 {{ imSettings.pushes_today }} 条</span>
+        </el-form-item>
+      </el-form>
+      <el-alert v-if="imSettings?.last_error" type="error" :closable="false" show-icon style="margin-top:10px"
+                :title="`最近一次失败：${imSettings.last_error.created_at} ${imSettings.last_error.error || ''}`" />
+      <div v-if="imSettings?.logs?.length" style="margin-top:14px">
+        <div class="mini-title">最近推送记录</div>
+        <el-table :data="imSettings.logs" size="small">
+          <el-table-column label="事件" width="140">
+            <template #default="{ row }">{{ row.event === 'test' ? '测试消息' : (imSettings.all_events.find(e => e.key === row.event)?.label || row.event) }}</template>
+          </el-table-column>
+          <el-table-column prop="title" label="标题" show-overflow-tooltip />
+          <el-table-column label="结果" width="80">
+            <template #default="{ row }">
+              <span :style="{ color: row.status === 'success' ? '#34c07c' : '#f56c6c' }">{{ row.status === 'success' ? '成功' : '失败' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="error" label="错误" show-overflow-tooltip />
+          <el-table-column prop="created_at" label="时间" width="155" />
+        </el-table>
+        <el-button size="small" text type="danger" style="margin-top:8px" @click="clearImLogs">清空记录</el-button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -404,6 +542,7 @@ onMounted(load)
 .job-item { display: flex; justify-content: space-between; gap: 14px; align-items: flex-start; border: 1px solid #eef0f5; border-radius: 10px; padding: 12px 14px; background: #fbfcff; }
 .job-name { font-size: 13px; font-weight: 600; color: #1f2d3d; }
 .job-actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.im-events { display: grid; grid-template-columns: repeat(2, minmax(180px, 1fr)); gap: 4px 18px; width: 100%; }
 .trash-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .trash-counts { display: flex; gap: 22px; font-size: 13px; color: #6b778c; }
 .trash-counts b { color: #1f2d3d; font-size: 15px; margin-left: 3px; }

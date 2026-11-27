@@ -20,6 +20,7 @@ import requirementRoutes from './routes/requirements.js'
 import templateRoutes from './routes/templates.js'
 import pmoRoutes from './routes/pmo.js'
 import jobRoutes from './routes/jobs.js'
+import imRoutes from './routes/im.js'
 import systemRoutes from './routes/system.js'
 import platformRoutes from './routes/platform.js'
 import platformAuthRoutes from './routes/platform-auth.js'
@@ -55,6 +56,7 @@ app.use('/api', requirementRoutes)
 app.use('/api', templateRoutes)
 app.use('/api/pmo', pmoRoutes)
 app.use('/api/jobs', jobRoutes)
+app.use('/api/im', imRoutes)
 app.use('/api/system', systemRoutes)
 
 app.use((req, res) => res.status(404).json({ message: '接口不存在' }))
