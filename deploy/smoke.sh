@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 线上冒烟检查：HTTPS、证书、验证码、登录防护、前端页面
 set -euo pipefail
-DOMAIN="${VELA_DOMAIN:-vela.example.com}"
+DOMAIN="${VELA_DOMAIN:-${PM_DOMAIN:-vela.example.com}}"
 BASE="https://$DOMAIN"
 ok() { printf '✅ %s\n' "$1"; }
 fail() { printf '❌ %s\n' "$1"; exit 1; }
