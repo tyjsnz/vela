@@ -31,7 +31,7 @@ const daily = ref(null)
 const tab = ref('tasks')
 
 /* ---------- WBS 筛选 / 列设置 / 保存视图 / 导入导出 ---------- */
-const defaultFilters = () => ({ keyword: '', status: '', priority: '', owner: '', overdue: false, sort: 'default' })
+const defaultFilters = () => ({ keyword: '', status: '', priority: '', owner: '', overdue: false, sort: 'default', groupBy: 'none' })
 const defaultColumns = () => ({ owner: true, members: true, dates: true, deps: true, status: true, impact: true })
 const taskFilters = ref(defaultFilters())
 const columnPrefs = ref(defaultColumns())
@@ -85,6 +85,40 @@ function sortNodes(nodes) {
 }
 const displayTree = computed(() => sortNodes(filterNodes(tree.value)))
 
+/* WBS 分组：仅对顶层任务分桶，保留各任务原有子树；分组行是展示用的合成节点 */
+const groupedDisplayTree = computed(() => {
+  const mode = taskFilters.value.groupBy || 'none'
+  if (mode === 'none') return displayTree.value
+  const buckets = new Map()
+  const put = (key, node) => {
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key).push(node)
+  }
+  ;(displayTree.value || []).forEach(n => {
+    if (mode === 'status') put(n.status || 'unknown', n)
+    else if (mode === 'priority') put(n.priority || 'unknown', n)
+    else if (mode === 'owner') put(n.owner_id ? String(n.owner_id) : 'unassigned', n)
+  })
+  let keys = []
+  if (mode === 'status') keys = [...Object.keys(STATUS), 'unknown']
+  else if (mode === 'priority') keys = ['high', 'medium', 'low', 'unknown']
+  else if (mode === 'owner') keys = [...users.value.map(u => String(u.id)), 'unassigned']
+  const label = key => {
+    if (mode === 'status') return STATUS[key]?.label || '未知状态'
+    if (mode === 'priority') return PRIORITY[key] || '未设置优先级'
+    if (key === 'unassigned') return '未指派'
+    return users.value.find(u => String(u.id) === key)?.name || '未知成员'
+  }
+  return [...keys, ...[...buckets.keys()].filter(k => !keys.includes(k))]
+    .filter(k => buckets.has(k) && buckets.get(k).length)
+    .map(key => ({
+      id: `group-${mode}-${key}`,
+      is_group: true,
+      name: `${label(key)}（${buckets.get(key).length} 项顶层任务）`,
+      children: buckets.get(key)
+    }))
+})
+
 function expandParentRows(nodes) {
   for (const n of nodes || []) {
     if (n.children?.length) {
@@ -96,7 +130,7 @@ function expandParentRows(nodes) {
 watch(taskFilters, async () => {
   if (!hasFilters.value) return
   await nextTick()
-  expandParentRows(displayTree.value)
+  expandParentRows(groupedDisplayTree.value)
 }, { deep: true })
 
 function resetFilters() {
@@ -564,10 +598,27 @@ const ISSUE_PRIORITY = {
   medium: { label: '中', type: 'warning' },
   low: { label: '低', type: 'info' }
 }
-const issueFilters = ref({ status: '', severity: '', keyword: '' })
+const issueFilters = ref({ status: '', severity: '', priority: '', assignee: '', sprint: '', keyword: '' })
+const issueAssigneeOptions = computed(() => {
+  const map = new Map()
+  ;(stats.value?.issues || []).forEach(i => {
+    if (i.assignee_id && !map.has(i.assignee_id)) map.set(i.assignee_id, { id: i.assignee_id, name: i.assignee_name || '未知成员' })
+  })
+  return [...map.values()]
+})
+const issueSprintOptions = computed(() => {
+  const map = new Map()
+  ;(stats.value?.issues || []).forEach(i => {
+    if (i.sprint_id && !map.has(i.sprint_id)) map.set(i.sprint_id, { id: i.sprint_id, name: i.sprint_name || `迭代 ${i.sprint_id}` })
+  })
+  return [...map.values()]
+})
 const filteredIssues = computed(() => (stats.value?.issues || []).filter(i => {
   if (issueFilters.value.status && i.status !== issueFilters.value.status) return false
   if (issueFilters.value.severity && i.severity !== issueFilters.value.severity) return false
+  if (issueFilters.value.priority && i.priority !== issueFilters.value.priority) return false
+  if (issueFilters.value.assignee && String(i.assignee_id || '') !== String(issueFilters.value.assignee)) return false
+  if (issueFilters.value.sprint && String(i.sprint_id || '') !== String(issueFilters.value.sprint)) return false
   if (issueFilters.value.keyword.trim()) {
     const k = issueFilters.value.keyword.trim().toLowerCase()
     if (!String(i.content).toLowerCase().includes(k) && !String(i.task_name).toLowerCase().includes(k)) return false
@@ -604,6 +655,10 @@ async function changeIssueStatus(i, status) {
 function openIssueTask(i) {
   const t = findTaskById(tree.value, i.task_id)
   if (t) openDetail(t)
+}
+function editIssue(i) {
+  const t = findTaskById(tree.value, i.task_id)
+  if (t) openIssues(t)
 }
 
 function canReport(task) {
@@ -783,7 +838,7 @@ const parentRows = computed(() => {
       walk(n.children)
     }
   })
-  walk(tree.value)
+  walk(groupedDisplayTree.value)
   return out
 })
 
@@ -800,7 +855,7 @@ const dragTask = ref(null)
 const dropTarget = ref(null)
 const dragSaving = ref(false)
 // 筛选或自定义排序会改变展示顺序，此时拖拽无法准确映射回真实顺序
-const dragEnabled = computed(() => writable.value && !hasFilters.value && taskFilters.value.sort === 'default')
+const dragEnabled = computed(() => writable.value && !hasFilters.value && taskFilters.value.sort === 'default' && (taskFilters.value.groupBy || 'none') === 'none')
 
 function findNodeInfo(nodes, id, parent = null) {
   for (let i = 0; i < nodes.length; i++) {
@@ -913,7 +968,7 @@ async function onDrop() {
 }
 
 const wbsRowClass = ({ row }) => {
-  const classes = [row.children?.length ? 'wbs-parent-row' : 'wbs-leaf-row', `wbs-row-${row.id}`]
+  const classes = [row.is_group ? 'wbs-group-row' : (row.children?.length ? 'wbs-parent-row' : 'wbs-leaf-row'), `wbs-row-${row.id}`]
   if (dragTask.value?.id === row.id) classes.push('wbs-dragging-row')
   if (dropTarget.value?.id === row.id) classes.push(`wbs-drop-${dropTarget.value.position}`)
   return classes.join(' ')
@@ -1654,7 +1709,7 @@ onBeforeUnmount(() => {
       <div class="card-title">
         <span>任务分解（WBS）</span>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <span class="sub">父任务进度由子任务按工期加权自动计算 · 点击左侧箭头展开/收起<template v-if="dragEnabled"> · 按住任务名称拖拽：上/下边缘同级排序，中间放入子任务</template><template v-else-if="writable && !readOnly"> · 清除筛选并选择「默认排序」后可拖拽排序/调整层级</template></span>
+          <span class="sub">父任务进度由子任务按工期加权自动计算 · 点击左侧箭头展开/收起<template v-if="dragEnabled"> · 按住任务名称拖拽：上/下边缘同级排序，中间放入子任务</template><template v-else-if="writable && !readOnly"> · 清除筛选、取消分组并选择「默认排序」后可拖拽排序/调整层级</template></span>
           <el-button-group size="small">
             <el-button @click="expandAllRows">展开全部</el-button>
             <el-button @click="collapseAllRows">收起全部</el-button>
@@ -1684,6 +1739,12 @@ onBeforeUnmount(() => {
           <el-option label="按进度" value="progress" />
           <el-option label="按名称" value="name" />
         </el-select>
+        <el-select v-model="taskFilters.groupBy" size="small" placeholder="不分组" clearable style="width:112px">
+          <el-option label="不分组" value="none" />
+          <el-option label="按状态分组" value="status" />
+          <el-option label="按负责人分组" value="owner" />
+          <el-option label="按优先级分组" value="priority" />
+        </el-select>
         <el-popover placement="bottom" :width="170" trigger="click">
           <template #reference><el-button size="small">列设置</el-button></template>
           <div class="col-prefs">
@@ -1712,12 +1773,15 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="wbs-drop-zone" @dragover.prevent="onDragOver" @dragleave="onDragLeave" @drop.prevent="onDrop">
-      <el-table ref="treeTableRef" :data="displayTree" row-key="id" class="wbs-table" default-expand-all
+      <el-table ref="treeTableRef" :data="groupedDisplayTree" row-key="id" class="wbs-table" default-expand-all
                 :row-class-name="wbsRowClass" :tree-props="{ children: 'children' }"
                 :header-cell-style="{ background: '#fafbfe', color: '#6b778c', fontWeight: 500 }" size="small">
         <el-table-column label="任务名称" min-width="240">
           <template #default="{ row }">
-            <div class="task-name" :draggable="dragEnabled && !dragSaving"
+            <div v-if="row.is_group" class="wbs-group-label">
+              <el-icon style="margin-right:6px"><FolderOpened /></el-icon>{{ row.name }}
+            </div>
+            <div v-else class="task-name" :draggable="dragEnabled && !dragSaving"
                  @dragstart="onDragStart($event, row)" @dragend="onDragEnd">
               <el-icon v-if="dragEnabled" class="wbs-drag-handle" :size="13" title="拖拽排序/调整层级"><Rank /></el-icon>
               <el-icon v-if="!row.is_leaf" :size="14" style="color:#2f6bff;flex-shrink:0">
@@ -1832,7 +1896,7 @@ onBeforeUnmount(() => {
 
         <el-table-column label="操作" :width="writable ? 380 : 196" fixed="right">
           <template #default="{ row }">
-            <div class="table-actions">
+            <div v-if="!row.is_group" class="table-actions">
               <el-button size="small" type="info" text @click="openDetail(row)">详情</el-button>
               <el-button v-if="writable && canReport(row) && row.progress < 100 && row.review_state !== 'pending'" size="small" type="primary" text @click="openReport(row)">填报工时</el-button>
               <el-button v-if="!readOnly && canReport(row)" size="small" text @click="openIssues(row)">问题</el-button>
@@ -2539,6 +2603,15 @@ onBeforeUnmount(() => {
           <el-select v-model="issueFilters.severity" size="small" clearable placeholder="全部严重程度" style="width:130px">
             <el-option v-for="(v, k) in ISSUE_SEVERITY" :key="k" :label="v.label" :value="k" />
           </el-select>
+          <el-select v-model="issueFilters.priority" size="small" clearable placeholder="全部优先级" style="width:110px">
+            <el-option v-for="(v, k) in ISSUE_PRIORITY" :key="k" :label="v.label" :value="k" />
+          </el-select>
+          <el-select v-model="issueFilters.assignee" size="small" clearable placeholder="全部处理人" style="width:120px">
+            <el-option v-for="u in issueAssigneeOptions" :key="u.id" :label="u.name" :value="u.id" />
+          </el-select>
+          <el-select v-model="issueFilters.sprint" size="small" clearable placeholder="全部迭代" style="width:120px">
+            <el-option v-for="s in issueSprintOptions" :key="s.id" :label="s.name" :value="s.id" />
+          </el-select>
           <span class="sub" style="margin-left:auto">共 {{ filteredIssues.length }} 条</span>
         </div>
 
@@ -2559,6 +2632,11 @@ onBeforeUnmount(() => {
           <el-table-column label="任务" width="180" show-overflow-tooltip>
             <template #default="{ row }">
               <el-link type="primary" :underline="false" @click="openIssueTask(row)">{{ row.task_name }}</el-link>
+            </template>
+          </el-table-column>
+          <el-table-column label="迭代" width="100" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span style="font-size:12px;color:#6b778c">{{ row.sprint_name || '—' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="处理人" width="110">
@@ -2598,6 +2676,7 @@ onBeforeUnmount(() => {
           <el-table-column label="操作" width="180" fixed="right">
             <template #default="{ row }">
               <div v-if="canActOnIssue(row)" style="display:flex;gap:2px;flex-wrap:wrap">
+                <el-button link size="small" @click="editIssue(row)">编辑</el-button>
                 <el-button v-for="a in issueActions(row)" :key="a.status" link :type="a.type || 'primary'" size="small"
                            @click="changeIssueStatus(row, a.status)">{{ a.label }}</el-button>
               </div>
@@ -2879,7 +2958,7 @@ onBeforeUnmount(() => {
           <span style="font-size:11.5px;color:#9aa5b8;margin-left:8px">共享后项目成员都能看到此视图</span>
         </el-form-item>
       </el-form>
-      <div style="font-size:12px;color:#9aa5b8">将保存当前筛选、排序与列设置。</div>
+      <div style="font-size:12px;color:#9aa5b8">将保存当前筛选、排序、分组与列设置。</div>
       <template #footer>
         <el-button @click="saveViewOpen = false">取消</el-button>
         <el-button type="primary" @click="saveView">保存</el-button>

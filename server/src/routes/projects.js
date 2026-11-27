@@ -472,9 +472,11 @@ router.get('/:id/stats', (req, res) => {
 
   // 问题
   const issues = db.prepare(`
-    SELECT i.*, t.name task_name, u.name reporter, a.name assignee_name, a.color assignee_color
+    SELECT i.*, t.name task_name, t.sprint_id, s.name sprint_name,
+           u.name reporter, a.name assignee_name, a.color assignee_color
     FROM task_issues i
     JOIN tasks t ON t.id = i.task_id
+    LEFT JOIN sprints s ON s.id = t.sprint_id
     LEFT JOIN users u ON u.id = i.user_id
     LEFT JOIN users a ON a.id = i.assignee_id
     WHERE t.project_id = ? ORDER BY CASE i.status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'resolved' THEN 2 ELSE 3 END, i.id DESC

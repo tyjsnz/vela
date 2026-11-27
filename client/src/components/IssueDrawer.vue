@@ -14,6 +14,7 @@ const issues = ref([])
 const users = ref([])
 const loading = ref(false)
 const adding = ref(false)
+const editingId = ref(null)
 const form = ref({
   content: '', impact: '', severity: 'normal', priority: 'medium', assignee_id: null, due_date: ''
 })
@@ -57,9 +58,33 @@ async function load() {
 watch(() => props.modelValue, v => {
   if (v) {
     form.value = { content: '', impact: '', severity: 'normal', priority: 'medium', assignee_id: null, due_date: '' }
+    editingId.value = null
     load()
   }
 })
+
+function resetForm() {
+  form.value = { content: '', impact: '', severity: 'normal', priority: 'medium', assignee_id: null, due_date: '' }
+  editingId.value = null
+}
+
+function startEdit(i) {
+  editingId.value = i.id
+  form.value = {
+    content: i.content || '', impact: i.impact || '', severity: i.severity || 'normal',
+    priority: i.priority || 'medium', assignee_id: i.assignee_id || null, due_date: i.due_date || ''
+  }
+}
+
+async function save() {
+  if (!form.value.content.trim()) return ElMessage.warning('请描述缺陷/问题')
+  if (editingId.value) {
+    await update({ id: editingId.value }, { ...form.value })
+    resetForm()
+    return
+  }
+  await add()
+}
 
 async function add() {
   if (!form.value.content.trim()) return ElMessage.warning('请描述缺陷/问题')
@@ -67,7 +92,7 @@ async function add() {
   try {
     await post(`/tasks/${props.task.id}/issues`, form.value)
     ElMessage.success('缺陷已登记，已通知处理人与负责人')
-    form.value = { content: '', impact: '', severity: 'normal', priority: 'medium', assignee_id: null, due_date: '' }
+    resetForm()
     await load()
     emit('saved')
   } catch (e) {
@@ -143,6 +168,7 @@ const today = () => dayjs().format('YYYY-MM-DD')
           <div class="issue-foot">
             <span>{{ i.reporter || '匿名' }} · {{ time(i.created_at) }}</span>
             <div class="issue-actions">
+              <el-button link size="small" @click="startEdit(i)">编辑</el-button>
               <el-button v-for="a in actionsOf(i)" :key="a.status" link :type="a.type || 'primary'" size="small"
                          @click="update(i, { status: a.status })">{{ a.label }}</el-button>
             </div>
@@ -170,7 +196,10 @@ const today = () => dayjs().format('YYYY-MM-DD')
           <el-date-picker v-model="form.due_date" type="date" value-format="YYYY-MM-DD" size="small" placeholder="截止日期" style="width:100%" />
         </div>
         <el-input v-model="form.impact" style="margin-top:8px" placeholder="对进度/质量的影响（选填）" maxlength="100" />
-        <el-button type="primary" style="width:100%;margin-top:10px" :loading="adding" @click="add">登记缺陷</el-button>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <el-button type="primary" style="flex:1" :loading="adding" @click="save">{{ editingId ? '保存修改' : '登记缺陷' }}</el-button>
+          <el-button v-if="editingId" @click="resetForm">取消编辑</el-button>
+        </div>
       </div>
     </div>
   </el-drawer>

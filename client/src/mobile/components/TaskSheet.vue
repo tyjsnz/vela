@@ -1,7 +1,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { get, post } from '../../api.js'
+import { get, post, put } from '../../api.js'
 import { store } from '../../store.js'
 import ReportSheet from './ReportSheet.vue'
 
@@ -23,8 +23,45 @@ const STATUS_OPTIONS = [
   { value: 'blocked', label: '受阻' },
   { value: 'paused', label: '暂停' }
 ]
-const ISSUE_STATUS = { open: '待处理', in_progress: '处理中', resolved: '已解决', closed: '已关闭' }
-const SEVERITY = { critical: '致命', major: '严重', minor: '一般', trivial: '轻微' }
+const ISSUE_STATUS = { open: '待处理', in_progress: '处理中', resolved: '待验证', closed: '已关闭', rejected: '已拒绝' }
+const SEVERITY = { critical: '致命', major: '严重', normal: '一般', minor: '建议' }
+const PRIORITY = { high: '高', medium: '中', low: '低' }
+const newIssue = ref({ content: '', severity: 'normal', priority: 'medium', assignee_id: null, due_date: '' })
+const issueUsers = ref([])
+const issueFormOpen = ref(false)
+
+async function toggleIssueForm() {
+  issueFormOpen.value = !issueFormOpen.value
+  if (issueFormOpen.value && !issueUsers.value.length) {
+    try { issueUsers.value = await get('/users/options') } catch { /* 处理人列表可选 */ }
+  }
+}
+async function addIssue() {
+  const content = String(newIssue.value.content || '').trim()
+  if (!content) return ElMessage.warning('请描述缺陷/问题')
+  try {
+    await post(`/tasks/${detail.value.id}/issues`, { ...newIssue.value, content })
+    newIssue.value = { content: '', severity: 'normal', priority: 'medium', assignee_id: null, due_date: '' }
+    issueFormOpen.value = false
+    await load()
+    ElMessage.success('问题已登记')
+    emit('saved')
+  } catch (e) { ElMessage.error(e.message) }
+}
+async function issueAction(i, status) {
+  try {
+    await put(`/issues/${i.id}`, { status })
+    await load()
+    ElMessage.success('状态已更新')
+    emit('saved')
+  } catch (e) { ElMessage.error(e.message) }
+}
+function issueActions(i) {
+  if (i.status === 'open') return [{ label: '开始处理', status: 'in_progress' }, { label: '拒绝', status: 'rejected' }]
+  if (i.status === 'in_progress') return [{ label: '提交验证', status: 'resolved' }]
+  if (i.status === 'resolved') return [{ label: '关闭', status: 'closed' }, { label: '重新打开', status: 'in_progress' }]
+  return [{ label: '重新打开', status: 'open' }]
+}
 
 async function load() {
   if (!props.taskId) return
@@ -119,12 +156,36 @@ function fmt(t) {
         <div v-else class="m-list">
           <div v-for="i in detail.issues" :key="i.id" class="m-card tight" style="margin:0">
             <div class="m-row">
-              <span class="m-tag" :class="i.status === 'open' ? 'red' : 'orange'">{{ SEVERITY[i.severity] || '问题' }}</span>
+              <span class="m-tag" :class="i.status === 'open' ? 'red' : i.status === 'resolved' ? 'blue' : 'orange'">{{ SEVERITY[i.severity] || '问题' }} · {{ PRIORITY[i.priority] || '中' }}</span>
               <span class="m-tiny">{{ ISSUE_STATUS[i.status] || i.status }}</span>
             </div>
-            <div style="font-size:13px;margin-top:7px;line-height:1.5">{{ i.description || i.title || '问题记录' }}</div>
-            <div class="m-tiny" style="margin-top:5px">{{ i.reporter || '系统' }} · {{ fmt(i.created_at) }}</div>
+            <div style="font-size:13px;margin-top:7px;line-height:1.5">{{ i.content || '问题记录' }}</div>
+            <div v-if="i.impact" class="m-tiny" style="margin-top:4px;color:#E6A23C">影响：{{ i.impact }}</div>
+            <div class="m-row" style="margin-top:6px;gap:8px">
+              <span class="m-tiny">{{ i.reporter || '系统' }} · {{ fmt(i.created_at) }}</span>
+              <span v-if="i.assignee_name" class="m-tiny">处理人 {{ i.assignee_name }}</span>
+            </div>
+            <div class="m-form-actions" style="margin-top:8px">
+              <el-button v-for="a in issueActions(i)" :key="a.status" size="small" link type="primary" @click="issueAction(i, a.status)">{{ a.label }}</el-button>
+            </div>
           </div>
+        </div>
+        <el-button size="small" style="width:100%;margin-top:10px" @click="toggleIssueForm">{{ issueFormOpen ? '收起登记表单' : '+ 登记缺陷/问题' }}</el-button>
+        <div v-if="issueFormOpen" class="m-card tight" style="margin:8px 0 0">
+          <el-input v-model="newIssue.content" type="textarea" :rows="2" maxlength="300" placeholder="描述缺陷现象或问题" />
+          <div class="m-row" style="margin-top:8px;gap:8px">
+            <el-select v-model="newIssue.severity" size="small" placeholder="严重程度">
+              <el-option v-for="(label, key) in SEVERITY" :key="key" :label="label" :value="key" />
+            </el-select>
+            <el-select v-model="newIssue.priority" size="small" placeholder="优先级">
+              <el-option v-for="(label, key) in PRIORITY" :key="key" :label="label" :value="key" />
+            </el-select>
+          </div>
+          <el-select v-model="newIssue.assignee_id" size="small" clearable filterable placeholder="处理人" style="width:100%;margin-top:8px">
+            <el-option v-for="u in issueUsers" :key="u.id" :label="u.name" :value="u.id" />
+          </el-select>
+          <el-date-picker v-model="newIssue.due_date" type="date" value-format="YYYY-MM-DD" size="small" placeholder="截止日期" style="width:100%;margin-top:8px" />
+          <el-button type="primary" size="small" style="width:100%;margin-top:10px" @click="addIssue">提交</el-button>
         </div>
       </div>
 

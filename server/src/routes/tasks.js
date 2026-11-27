@@ -931,6 +931,20 @@ function isDescendant(db, candidateId, ancestorId) {
 }
 
 /** 添加问题记录 */
+router.get('/tasks/:id/issues', (req, res) => {
+  const db = req.app.locals.db
+  const found = projectOf(db, req.params.id)
+  if (!found) return res.status(404).json({ message: '任务不存在' })
+  if (!canAccess(db, req.user, found.project.id)) return res.status(403).json({ message: '无权访问该项目任务' })
+  const issues = db.prepare(`
+    SELECT i.*, u.name reporter, a.name assignee_name, a.color assignee_color
+    FROM task_issues i LEFT JOIN users u ON u.id = i.user_id
+    LEFT JOIN users a ON a.id = i.assignee_id
+    WHERE i.task_id = ? ORDER BY CASE i.status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'resolved' THEN 2 ELSE 3 END, i.id DESC
+  `).all(found.task.id)
+  res.json(issues)
+})
+
 router.post('/tasks/:id/issues', (req, res) => {
   const db = req.app.locals.db
   const found = projectOf(db, req.params.id)
@@ -977,6 +991,17 @@ router.put('/issues/:id', (req, res) => {
   const status = req.body?.status === undefined ? issue.status : req.body.status
   if (!['open', 'in_progress', 'resolved', 'closed', 'rejected'].includes(status)) {
     return res.status(400).json({ message: '缺陷状态不合法' })
+  }
+  // 状态流守卫：避免越级流转（如待处理直接关闭），重新打开仍需显式操作
+  const allowedTransitions = {
+    open: ['open', 'in_progress', 'rejected'],
+    in_progress: ['in_progress', 'resolved', 'open'],
+    resolved: ['resolved', 'closed', 'in_progress'],
+    closed: ['closed', 'open'],
+    rejected: ['rejected', 'open']
+  }
+  if (!allowedTransitions[issue.status].includes(status)) {
+    return res.status(400).json({ message: `当前状态不能流转为「${status}」` })
   }
   const content = req.body?.content === undefined ? issue.content : String(req.body.content).trim()
   if (!content) return res.status(400).json({ message: '缺陷描述不能为空' })
