@@ -357,6 +357,25 @@ CREATE TABLE IF NOT EXISTS mcp_tokens (
   revoked_at   TEXT
 );
 
+-- 外部 MCP 服务连接（供 AI 分析调用；Token 用 AES-256-GCM 加密保存）
+CREATE TABLE IF NOT EXISTS mcp_connections (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  name           TEXT NOT NULL,
+  url            TEXT NOT NULL,
+  token_enc      TEXT NOT NULL DEFAULT '',
+  token_prefix   TEXT NOT NULL DEFAULT '',
+  enabled        INTEGER NOT NULL DEFAULT 0,
+  tool_whitelist TEXT NOT NULL DEFAULT '[]',
+  call_budget    INTEGER NOT NULL DEFAULT 3,
+  last_test_at   TEXT,
+  last_test_status TEXT DEFAULT '',
+  last_test_error  TEXT DEFAULT '',
+  last_used_at   TEXT,
+  created_by     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at     TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_owner ON tasks(owner_id);
 CREATE INDEX IF NOT EXISTS idx_attach_task ON task_attachments(task_id);
@@ -535,7 +554,7 @@ const TENANT_TABLES = [
   'task_issues', 'requirements', 'project_templates', 'milestones',
   'daily_logs', 'task_attachments', 'task_comments', 'document_folders',
   'documents', 'document_versions', 'task_description_versions',
-  'activities', 'sprints', 'risks', 'notifications', 'im_push_logs', 'mcp_tokens'
+  'activities', 'sprints', 'risks', 'notifications', 'im_push_logs', 'mcp_tokens', 'mcp_connections'
 ]
 
 const tenantAdded = {}

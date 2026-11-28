@@ -5,12 +5,20 @@ import { buildProjectSnapshot } from '../ai/context.js'
 import { callDeepseek, testDeepseek, mockAnalysis } from '../ai/deepseek.js'
 import { logAudit } from '../audit.js'
 import { createRateLimiter } from '../rate-limit.js'
+import { listEnabledConnections, connectionTools, markUsed } from '../mcp/connections.js'
+import { callMcpTool } from '../mcp/client.js'
 
 const router = Router()
 router.use(auth())
 
 const analyzeLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 5, lockMs: 60 * 1000 })
 const CACHE_HOURS = 12
+const MAX_EXTERNAL_CALLS = 8
+
+/** DeepSeek function name 只允许 [A-Za-z0-9_-]，用连接 ID 前缀避免跨服务重名 */
+function toolAlias(connId, name) {
+  return `mcp_${connId}_${String(name).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40)}`.slice(0, 64)
+}
 
 const isMock = () => process.env.AI_MOCK === '1'
 
@@ -192,11 +200,74 @@ router.post('/projects/:id/analyze', async (req, res) => {
     includeCost: settings.include_cost
   })
 
+  // 外部 MCP 工具发现失败只记录告警，不影响主分析流程
+  const external = { connections: 0, tools: [], calls: 0, failures: 0, warnings: [] }
+  const bindings = new Map()
+  const budgets = new Map()
+  if (!isMock()) {
+    for (const conn of listEnabledConnections(db)) {
+      external.connections++
+      try {
+        const tools = await connectionTools(db, conn)
+        budgets.set(conn.id, { limit: Number(conn.call_budget) || 3, used: 0 })
+        for (const tool of tools) {
+          const alias = toolAlias(conn.id, tool.name)
+          if (bindings.has(alias)) continue
+          bindings.set(alias, {
+            conn,
+            name: tool.name,
+            schema: tool.inputSchema,
+            description: `${conn.name}：${tool.description || tool.name}`.slice(0, 600)
+          })
+          external.tools.push(alias)
+        }
+      } catch (e) {
+        external.warnings.push(`「${conn.name}」工具发现失败：${e.message}`.slice(0, 300))
+      }
+    }
+  }
+  const deepseekTools = [...bindings.entries()].map(([name, b]) => ({
+    name, description: b.description, inputSchema: b.schema
+  }))
+
+  const callTool = async (name, args) => {
+    const binding = bindings.get(name)
+    const argSummary = JSON.stringify(args || {}).slice(0, 300)
+    try {
+      if (!binding) throw new Error('模型请求了未授权的外部工具，已拒绝')
+      const budget = budgets.get(binding.conn.id) || { limit: 3, used: 0 }
+      if (budget.used >= budget.limit) throw new Error(`「${binding.conn.name}」本次分析调用预算已用完`)
+      if (external.calls >= MAX_EXTERNAL_CALLS) throw new Error('本次分析外部工具调用总数已达上限')
+      budget.used++
+      external.calls++
+      const text = await callMcpTool(binding.conn, binding.name, args)
+      markUsed(db, binding.conn.id)
+      logAudit(db, req, 'mcp.external_call', {
+        target_type: 'mcp_connection', target_id: binding.conn.id,
+        detail: `AI 调用外部工具 ${binding.conn.name} / ${binding.name} 成功`,
+        after: { alias: name, args: argSummary }
+      })
+      return text
+    } catch (e) {
+      external.failures++
+      logAudit(db, req, 'mcp.external_call_fail', {
+        target_type: 'mcp_connection', target_id: binding?.conn?.id || null,
+        detail: `AI 调用外部工具失败：${binding ? `${binding.conn.name} / ${binding.name}` : name} · ${e.message}`.slice(0, 500),
+        after: { alias: name, args: argSummary }
+      })
+      throw e
+    }
+  }
+
   let result
   try {
     result = isMock()
       ? mockAnalysis(snapshot, meta)
-      : await callDeepseek({ baseUrl: settings.base_url, apiKey, model: settings.model, snapshot })
+      : await callDeepseek({
+        baseUrl: settings.base_url, apiKey, model: settings.model, snapshot,
+        tools: deepseekTools,
+        callTool: deepseekTools.length ? callTool : null
+      })
   } catch (e) {
     db.prepare(`
       INSERT INTO ai_analyses (project_id, created_by, model, snapshot_json, result_json, status, error, duration_ms)
@@ -227,7 +298,18 @@ router.post('/projects/:id/analyze', async (req, res) => {
   res.json({
     cached: false,
     analysis: parseResult(row),
-    meta: { ...meta, cache_hours: CACHE_HOURS, usage_today: usageToday(db, req.user.id), mock: !!result.mock }
+    meta: {
+      ...meta, cache_hours: CACHE_HOURS, usage_today: usageToday(db, req.user.id), mock: !!result.mock,
+      mcp: {
+        connections: external.connections,
+        tools: external.tools.length,
+        calls: external.calls,
+        rounds: result.mcp?.rounds || 0,
+        failures: external.failures,
+        tools_degraded: !!result.mcp?.tools_degraded,
+        warnings: external.warnings
+      }
+    }
   })
 })
 

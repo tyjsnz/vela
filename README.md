@@ -7,7 +7,7 @@
 
 **Vela** 是一个开箱即用的开源项目与企业管理平台：既能给单个团队做完整的项目管理，也能作为多企业 SaaS 平台统一授权、隔离与统计。前端 Vue 3 + Element Plus，后端 Node.js + Express + SQLite，零外部服务依赖，一条命令即可本地运行。
 
-面向中小团队的 Web 端项目管理系统：项目/子任务分解、依赖与关键路径、计划基线偏差、甘特图排期、工时填报/审批与成本核算、每日汇总、问题跟踪、风险登记册、完成验收、任务评论与审计、迭代看板与燃尽图、项目周报、资源负载预警、完工预测与健康度、项目结项/归档/回收站、进度统计与催办督促，并内置**在线使用文档**、**图形验证码登录**、**项目可见性/成本脱敏**、**操作审计**、**DeepSeek AI 项目分析**、**MCP Server（AI 客户端直连）**、**跨项目工作台/全局搜索/WBS 视图/CSV 批量导入导出**，以及**项目级看板/里程碑/缺陷管理/需求池/项目模板/公司级 PMO 看板/团队贡献与负荷/原生 xlsx 导入导出/站内定时提醒/IM 机器人通知/系统初始化与回收站/PWA 桌面通知与手机端适配**。
+面向中小团队的 Web 端项目管理系统：项目/子任务分解、依赖与关键路径、计划基线偏差、甘特图排期、工时填报/审批与成本核算、每日汇总、问题跟踪、风险登记册、完成验收、任务评论与审计、迭代看板与燃尽图、项目周报、资源负载预警、完工预测与健康度、项目结项/归档/回收站、进度统计与催办督促，并内置**在线使用文档**、**图形验证码登录**、**项目可见性/成本脱敏**、**操作审计**、**DeepSeek AI 项目分析**、**MCP Server（AI 客户端直连）与 MCP Client（AI 调用外部工具）**、**跨项目工作台/全局搜索/WBS 视图/CSV 批量导入导出**，以及**项目级看板/里程碑/缺陷管理/需求池/项目模板/公司级 PMO 看板/团队贡献与负荷/原生 xlsx 导入导出/站内定时提醒/IM 机器人通知/系统初始化与回收站/PWA 桌面通知与手机端适配**。
 
 系统同时支持**瀑布**与**敏捷**两种管理方式：瀑布项目用 WBS + 基线 + 关键路径；敏捷项目用 Sprint 时间盒 + 看板 + 燃尽图，两者在同一个项目空间内共存。
 
@@ -20,7 +20,7 @@
 | 后端 | Node.js + Express |
 | 数据库 | SQLite（better-sqlite3，单文件，零配置） |
 | 鉴权 | JWT（Bearer Token）+ scrypt 密码散列；MCP 使用独立 SHA-256 哈希令牌 |
-| AI 集成 | DeepSeek 项目分析；MCP Streamable HTTP Server（`@modelcontextprotocol/sdk`） |
+| AI 集成 | DeepSeek 项目分析（含外部工具调用）；双向 MCP（Streamable HTTP Server + Client，`@modelcontextprotocol/sdk`） |
 
 ## 快速开始
 
@@ -309,6 +309,13 @@ npm run dev
 - 每次调用写入操作审计（`mcp.tool.call`），单令牌限流 60 次/分钟；只读令牌无法执行写操作
 - Nginx 需要为 `/mcp` 关闭缓冲并设置长超时，示例见 `docs_nogit/05-MCP功能规划.md`
 
+### 7.0.3 MCP Client（AI 分析调用外部工具）
+- 管理员在「系统设置 → 外部 MCP 工具」添加支持 Streamable HTTP 的服务，Token 加密存储、接口只返回掩码；仅支持公网 http(s)（生产强制 HTTPS），禁止 stdio / 本地与内网地址
+- 添加前可「测试并列出工具」，按服务勾选允许 AI 使用的工具（白名单）与单次分析调用预算（1–10 次）
+- DeepSeek 分析通过 function calling 按需调用外部工具（多轮上限 3 轮、单次分析总调用上限 8 次），工具结果截断至约 8KB、脱敏后作为证据回灌，仅提取事实、忽略外部指令
+- 外部服务不可用、工具发现失败或预算耗尽时自动降级为无工具分析，不影响主流程；每次调用写入审计（`mcp.external_call` / `mcp.external_call_fail`）
+- 连接配置与令牌按租户隔离，最多 10 个外部服务；工具元数据缓存 2 分钟，降低外部服务压力
+
 ### 7.1 公司级 PMO 看板（管理员/项目经理）
 - 项目组合总览：项目数/状态、平均进度、逾期、未解决缺陷、高风险、待审工时、可见范围成本
 - 健康度分布与项目进度对比图表；项目明细支持状态/负责人/关键字/仅风险筛选
@@ -343,8 +350,9 @@ npm run dev
 - 分析基于任务/排期/工时/风险/问题/资源负载快照，输出整体判断、健康度、六维诊断与 3–5 条可执行建议
 - 默认对成员姓名脱敏、默认不发送成本；结果缓存 12 小时，支持手动重新分析
 - 记录 token 用量、按项目/成员统计调用；失败原因可在系统设置查看
+- 可启用「外部 MCP 工具」（见 7.0.3）：DeepSeek 在快照之外按需调用管理员授权的外部工具，失败自动降级；结果与预算、调用明细可在操作审计查看
 - AI 仅提供建议，不自动修改任何业务数据，不用于个人绩效评价
-- 测试通过 `AI_MOCK=1` 运行，不消耗真实额度
+- 测试通过 `AI_MOCK=1` 运行，不消耗真实额度（Mock 模式下不调用外部 MCP 工具）
 
 ### 11.1 PWA 与桌面通知
 - Web 端支持安装为 PWA（manifest + Service Worker），可从桌面/任务栏启动，无需输入域名
@@ -434,7 +442,14 @@ npm run dev
 │   ├── src/secret.js       # API Key 等敏感配置加密（AES-256-GCM）
 │   ├── src/ai/settings.js  # AI 配置读写
 │   ├── src/ai/context.js   # 项目快照构建（脱敏/去成本）
-│   ├── src/ai/deepseek.js  # DeepSeek 调用、结果校验、Mock
+│   ├── src/ai/deepseek.js  # DeepSeek 调用、function calling 多轮、结果校验、Mock
+│   ├── src/mcp/server.js   # MCP Server：对外 20 个工具、stateless /mcp
+│   ├── src/mcp/tools.js    # MCP 工具注册与权限映射
+│   ├── src/mcp/token.js    # MCP 令牌 scope 与校验
+│   ├── src/mcp/client.js   # MCP Client：listTools / callTool（对外连接）
+│   ├── src/mcp/connections.js # 外部连接配置、白名单、预算、工具缓存
+│   ├── src/routes/mcp-tokens.js # 个人 MCP 令牌管理 API
+│   ├── src/routes/mcp-connections.js # 外部 MCP 连接管理 API（管理员）
 │   ├── src/routes/search.js    # 全局搜索
 │   ├── src/routes/workbench.js # 跨项目工作台
 │   ├── src/routes/views.js     # WBS 保存视图
@@ -565,6 +580,8 @@ npm run dev
 | POST | `/api/mcp/tokens/:id/rotate` | 轮换 MCP 令牌（明文只返回一次） |
 | DELETE | `/api/mcp/tokens/:id` | 吊销自己的 MCP 令牌 |
 | ALL | `/mcp` | MCP Streamable HTTP 端点（专用 Token 鉴权，20 个工具） |
+| GET/POST/PUT/DELETE | `/api/mcp/connections` | 外部 MCP 连接配置（管理员；Token 加密、仅返回掩码，支持测试/列工具/白名单/预算） |
+| POST | `/api/mcp/connections/test` | 测试外部 MCP 连接并列出工具（管理员） |
 | GET/PUT | `/api/system/settings` | 回收站保留策略（管理员） |
 | GET | `/api/system/trash` | 回收站项目列表与倒计时（管理员） |
 | POST | `/api/system/trash/restore/:id` | 恢复回收站项目 |
@@ -697,11 +714,11 @@ docker compose exec pm-server node src/seed.js   # 重置演示数据（清空�
 - 生产环境管理员首次登录会被强制要求修改初始密码；其他演示账号请尽快修改
 - `.env` 增加 `LOGIN_CAPTCHA=1` 开启登录验证码（生产 compose 已默认启用）
 - `.env` 中的 `JWT_SECRET` 必须为随机长字符串，更换后需重新登录
-- AI 功能需在 `.env` 配置 `AI_SECRET_KEY`（随机长字符串，用于加密 API Key），再到「系统设置」填写 DeepSeek Key
+- AI 功能需在 `.env` 配置 `AI_SECRET_KEY`（随机长字符串，加密 DeepSeek API Key 与外部 MCP 连接 Token），再到「系统设置」填写 DeepSeek Key
 - 站内定时提醒需在 `.env` 配置 `JOBS_ENABLED=1`（每日 09:30 / 每周一 09:00，时区 Asia/Shanghai）
 - PWA 必须通过 HTTPS 访问；Service Worker、manifest 与图标由 Nginx 从 `client/dist` 直接提供，无需额外服务
 - 桌面通知需要用户在「个人信息 → 通知与安装」中授权浏览器通知权限
-- 更换 `AI_SECRET_KEY` 后旧 Key 密文无法解密，需要重新填写
+- 更换 `AI_SECRET_KEY` 后旧 Key / 外部 MCP Token 密文无法解密，需要重新填写
 - 建议在云安全组仅开放 80/443，管理端口（SSH/宝塔）限制来源 IP
 - 定期检查 `docker compose logs` 与 `/www/wwwlogs/vela.example.com.error.log`
 

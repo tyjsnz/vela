@@ -24,6 +24,7 @@ import jobRoutes from './routes/jobs.js'
 import imRoutes from './routes/im.js'
 import systemRoutes from './routes/system.js'
 import mcpTokenRoutes from './routes/mcp-tokens.js'
+import mcpConnectionRoutes from './routes/mcp-connections.js'
 import { mcpAuth, mcpHandler } from './mcp/server.js'
 import platformRoutes from './routes/platform.js'
 import platformAuthRoutes from './routes/platform-auth.js'
@@ -62,6 +63,7 @@ app.use('/api/pmo', pmoRoutes)
 app.use('/api/jobs', jobRoutes)
 app.use('/api/im', imRoutes)
 app.use('/api/system', systemRoutes)
+app.use('/api/mcp/connections', mcpConnectionRoutes)
 app.use('/api/mcp', mcpTokenRoutes)
 
 // MCP Streamable HTTP 单端点：与业务 /api 分离，使用专用 Token 鉴权

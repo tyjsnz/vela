@@ -65,6 +65,9 @@ MCP_DENY=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -X POST "$BASE/m
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{}')
 [ "$MCP_DENY" = "401" ] || fail "MCP 端点未鉴权返回 HTTP $MCP_DENY"
 ok "MCP 端点要求专用令牌"
+MCP_CONN_DENY=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$BASE/api/mcp/connections")
+[ "$MCP_CONN_DENY" = "401" ] || fail "外部 MCP 连接配置接口未鉴权返回 HTTP $MCP_CONN_DENY"
+ok "外部 MCP 连接配置接口要求登录态（管理员专用）"
 
 echo
 echo "全部通过：$BASE"

@@ -31,6 +31,14 @@ const trashSetting = ref(null)
 const trashSaving = ref(false)
 const initRunning = ref(false)
 const testResult = ref(null)
+const mcpConnections = ref([])
+const mcpDialog = ref(false)
+const mcpEditing = ref(null)
+const mcpForm = ref({ name: '', url: '', token: '', enabled: true, call_budget: 3, tool_whitelist: [] })
+const mcpDiscovered = ref([])
+const mcpTesting = ref(false)
+const mcpSaving = ref(false)
+const mcpTestResult = ref(null)
 
 const keyPlaceholder = computed(() =>
   settings.value?.has_key ? `已配置（${settings.value.key_mask}），留空不修改` : '请输入 DeepSeek API Key'
@@ -39,8 +47,11 @@ const keyPlaceholder = computed(() =>
 async function load() {
   loading.value = true
   try {
-    const [s, u, j, t, im] = await Promise.all([get('/ai/settings'), get('/ai/usage'), get('/jobs/settings'), get('/system/settings'), get('/im/settings')])
+    const [s, u, j, t, im, mcp] = await Promise.all([
+      get('/ai/settings'), get('/ai/usage'), get('/jobs/settings'), get('/system/settings'), get('/im/settings'), get('/mcp/connections')
+    ])
     settings.value = s
+    mcpConnections.value = mcp
     jobSettings.value = j
     trashSetting.value = t
     imSettings.value = im
@@ -252,6 +263,69 @@ async function clearKey() {
   }
 }
 
+function openMcp(row) {
+  mcpEditing.value = row || null
+  mcpForm.value = row
+    ? { name: row.name, url: row.url, token: '', enabled: row.enabled, call_budget: row.call_budget, tool_whitelist: [...row.tool_whitelist] }
+    : { name: '', url: '', token: '', enabled: true, call_budget: 3, tool_whitelist: [] }
+  mcpDiscovered.value = row ? row.tool_whitelist.map(name => ({ name, description: '（已保存的工具）' })) : []
+  mcpTestResult.value = null
+  mcpDialog.value = true
+}
+
+async function testMcp() {
+  mcpTesting.value = true
+  mcpTestResult.value = null
+  try {
+    const payload = { url: mcpForm.value.url, token: mcpForm.value.token }
+    if (mcpEditing.value) payload.id = mcpEditing.value.id
+    const res = await post('/mcp/connections/test', payload)
+    mcpDiscovered.value = res.tools
+    mcpTestResult.value = `连接成功，发现 ${res.tools.length} 个工具（${res.latency_ms}ms）`
+    ElMessage.success(mcpTestResult.value)
+  } catch (e) {
+    mcpTestResult.value = e.message
+    ElMessage.error(e.message)
+  } finally {
+    mcpTesting.value = false
+  }
+}
+
+async function saveMcp() {
+  mcpSaving.value = true
+  try {
+    const payload = {
+      name: mcpForm.value.name,
+      url: mcpForm.value.url,
+      enabled: mcpForm.value.enabled,
+      call_budget: mcpForm.value.call_budget,
+      tool_whitelist: mcpForm.value.tool_whitelist
+    }
+    if (mcpForm.value.token) payload.token = mcpForm.value.token
+    const res = mcpEditing.value
+      ? await put(`/mcp/connections/${mcpEditing.value.id}`, payload)
+      : await post('/mcp/connections', payload)
+    ElMessage.success(res.message || '配置已保存')
+    mcpDialog.value = false
+    mcpConnections.value = await get('/mcp/connections')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    mcpSaving.value = false
+  }
+}
+
+async function removeMcp(row) {
+  try {
+    await ElMessageBox.confirm(`删除「${row.name}」后，AI 分析将不再调用该服务。确认删除？`, '删除外部 MCP 服务', { type: 'warning' })
+    await del(`/mcp/connections/${row.id}`)
+    ElMessage.success('连接已删除')
+    mcpConnections.value = await get('/mcp/connections')
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(e.message)
+  }
+}
+
 const maxDaily = computed(() => Math.max(1, ...(usage.value?.daily || []).map(d => d.calls)))
 onMounted(load)
 </script>
@@ -374,6 +448,50 @@ onMounted(load)
         </div>
       </div>
     </div>
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">
+        <span><el-icon style="margin-right:5px"><Connection /></el-icon>外部 MCP 工具（AI 分析增强）</span>
+        <span class="sub">仅管理员可配置 · Token 加密存储 · 白名单调用</span>
+      </div>
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom:14px"
+        title="配置后，DeepSeek 分析可在快照之外按需调用这些服务的工具；每个服务需勾选允许使用的工具与单次分析预算。未配置时 AI 分析不受影响。" />
+      <div style="margin-bottom:10px">
+        <el-button type="primary" size="small" @click="openMcp(null)">添加外部 MCP 服务</el-button>
+        <span class="hint" style="margin-left:10px">仅支持 Streamable HTTP；生产环境要求 HTTPS。</span>
+      </div>
+      <el-table :data="mcpConnections" size="small" v-if="mcpConnections.length">
+        <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
+        <el-table-column prop="url" label="地址" min-width="200" show-overflow-tooltip />
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.enabled ? 'success' : 'info'" size="small">{{ row.enabled ? '已启用' : '已停用' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="Token" width="130">
+          <template #default="{ row }">{{ row.has_token ? row.token_mask : '未配置' }}</template>
+        </el-table-column>
+        <el-table-column label="工具" width="90" align="right">
+          <template #default="{ row }">{{ row.tool_whitelist.length }}</template>
+        </el-table-column>
+        <el-table-column label="预算" width="80" align="right" prop="call_budget" />
+        <el-table-column label="最近测试" width="140">
+          <template #default="{ row }">
+            <span v-if="row.last_test_at" :style="{ color: row.last_test_status === 'success' ? '#34c07c' : '#f56c6c' }">
+              {{ row.last_test_status === 'success' ? '成功' : '失败' }} · {{ row.last_test_at.slice(5, 16) }}
+            </span>
+            <span v-else class="hint">未测试</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="150">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="openMcp(row)">编辑</el-button>
+            <el-button link type="danger" size="small" @click="removeMcp(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div v-else class="empty-mini">尚未配置外部 MCP 服务；AI 分析仍可正常使用。</div>
+    </div>
+
     <!-- 系统初始化与回收站 -->
     <div class="card" style="margin-top:16px">
       <div class="card-title">
@@ -521,6 +639,45 @@ onMounted(load)
         <el-button size="small" text type="danger" style="margin-top:8px" @click="clearImLogs">清空记录</el-button>
       </div>
     </div>
+
+    <el-dialog v-model="mcpDialog" :title="mcpEditing ? '编辑外部 MCP 服务' : '添加外部 MCP 服务'" width="720px">
+      <el-form label-width="110px" v-if="mcpDialog">
+        <el-form-item label="名称">
+          <el-input v-model="mcpForm.name" maxlength="40" placeholder="例如：公司内部知识库" />
+        </el-form-item>
+        <el-form-item label="服务地址">
+          <el-input v-model="mcpForm.url" placeholder="https://example.com/mcp" />
+          <div class="hint">仅支持 Streamable HTTP；不支持 stdio / 本地文件服务。</div>
+        </el-form-item>
+        <el-form-item label="访问令牌">
+          <el-input v-model="mcpForm.token" type="password" show-password
+            :placeholder="mcpEditing?.has_token ? `已配置（${mcpEditing.token_mask}），留空不修改` : '可选，粘贴外部服务的 Bearer Token'" />
+        </el-form-item>
+        <el-form-item label="启用">
+          <el-switch v-model="mcpForm.enabled" active-text="开启" inactive-text="关闭" />
+        </el-form-item>
+        <el-form-item label="调用预算">
+          <el-input-number v-model="mcpForm.call_budget" :min="1" :max="10" :step="1" />
+          <span class="hint" style="margin-left:10px">单次分析最多调用该服务的次数</span>
+        </el-form-item>
+        <el-form-item>
+          <el-button :loading="mcpTesting" @click="testMcp">测试并列出工具</el-button>
+          <span v-if="mcpTestResult" class="hint" style="margin-left:10px">{{ mcpTestResult }}</span>
+        </el-form-item>
+        <el-form-item label="工具白名单">
+          <el-checkbox-group v-model="mcpForm.tool_whitelist" class="mcp-tools">
+            <el-checkbox v-for="t in mcpDiscovered" :key="t.name" :value="t.name">
+              {{ t.name }}<span class="hint">{{ t.description }}</span>
+            </el-checkbox>
+          </el-checkbox-group>
+          <div class="hint">未勾选的工具不会暴露给 AI；测试服务后重新加载工具清单。</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="mcpDialog = false">取消</el-button>
+        <el-button type="primary" :loading="mcpSaving" @click="saveMcp">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -548,5 +705,7 @@ onMounted(load)
 .trash-counts b { color: #1f2d3d; font-size: 15px; margin-left: 3px; }
 .trash-settings { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; font-size: 13px; color: #4a5568; }
 .init-actions { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.mcp-tools { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow: auto; width: 100%; }
+.mcp-tools .el-checkbox { height: auto; align-items: flex-start; margin-right: 0; }
 @media (max-width: 980px) { .usage-cols { grid-template-columns: 1fr; } }
 </style>
