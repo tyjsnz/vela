@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getToken, getStoredUser, clearAuth } from './api.js'
-import { routerBase, tenantCode } from './entry.js'
+import { routerBase, tenantCode, isAppPortal } from './entry.js'
 
 const routes = [
   { path: '/login', name: 'login', component: () => import('./views/Login.vue'), meta: { bare: true } },
@@ -31,7 +31,9 @@ router.beforeEach(to => {
   // 令牌属于登录时锁定的企业；换入口前缀必须重新登录，避免企业上下文错乱
   if (hasToken) {
     const user = getStoredUser()
-    if (user?.tenant_code && user.tenant_code !== tenantCode) {
+    // 门户模式（app.<域名>）没有 /e/ 前缀，登录后用户在自己的企业首页；
+    // 仅当 /e/<code>/ 前缀明确不匹配时才清理，避免门户入口跨企业错乱
+    if (!isAppPortal && user?.tenant_code && user.tenant_code !== tenantCode) {
       clearAuth()
       hasToken = false
       if (to.name !== 'login') return { name: 'login' }

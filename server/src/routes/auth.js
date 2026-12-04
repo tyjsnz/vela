@@ -63,7 +63,7 @@ router.post('/login', (req, res) => {
   const { username, password, captchaId, captchaCode, tenantCode } = req.body || {}
   if (!username || !password) return res.status(400).json({ message: '请输入账号和密码' })
 
-  const code = String(tenantCode || 'default').trim() || 'default'
+  const code = String(tenantCode || 'default').trim().toLowerCase() || 'default'
   const ip = clientIp(req)
   const tenant = db.raw.prepare("SELECT * FROM tenants WHERE code = ? AND status = 'active'").get(code)
   // 不区分“企业不存在”和“账号密码错误”，避免通过登录接口枚举平台上的企业

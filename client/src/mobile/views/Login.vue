@@ -3,7 +3,7 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { get, post } from '../../api.js'
 import { loginSuccess } from '../../store.js'
-import { tenantCode } from '../../entry.js'
+import { tenantCode, isAppPortal, rememberTenantCode, buildPortalAuthUrl } from '../../entry.js'
 
 const router = useRouter()
 const form = ref({ tenantCode, username: '', password: '' })
@@ -29,18 +29,26 @@ async function refreshCaptcha() {
 }
 async function submit() {
   error.value = ''
+  const code = String(form.value.tenantCode || '').trim().toLowerCase()
+  if (!code) return (error.value = '请输入企业代码')
   if (!form.value.username || !form.value.password) return (error.value = '请输入账号和密码')
   if (captchaOn.value && !captchaCode.value.trim()) return (error.value = '请输入图形验证码')
   loading.value = true
   try {
-    const payload = { ...form.value }
+    const payload = { ...form.value, tenantCode: code }
     if (captchaOn.value) {
       payload.captchaId = captcha.value.id
       payload.captchaCode = captchaCode.value.trim()
     }
     const data = await post('/auth/login', payload)
-    loginSuccess(data.token, data.user)
-    router.replace({ name: 'projects' })
+    const homeCode = data?.user?.tenant_code || code
+    rememberTenantCode(homeCode)
+    if (isAppPortal) {
+      location.href = buildPortalAuthUrl(homeCode, data.token, data.user)
+    } else {
+      loginSuccess(data.token, data.user)
+      router.replace({ name: 'projects' })
+    }
   } catch (e) {
     error.value = e.message
     if (captchaOn.value) refreshCaptcha()
@@ -56,7 +64,17 @@ onMounted(loadConfig)
     <div class="m-login-card">
       <h1>项目管理系统</h1>
       <div class="sub">项目 · 任务 · 进度 · 协作，随时随地掌握进展</div>
-      <div class="m-tenant-hint">企业入口：{{ tenantCode }} · 仅可登录本企业账号</div>
+      <div class="m-tenant-hint" :class="{ portal: isAppPortal }">
+        <template v-if="isAppPortal">首次请输入企业代码，将自动记住</template>
+        <template v-else>企业入口：{{ tenantCode }} · 仅可登录本企业账号</template>
+      </div>
+      <div v-if="isAppPortal" class="m-form-row">
+        <label>企业代码</label>
+        <el-input v-model="form.tenantCode" size="large" placeholder="如 lskj" clearable
+                  autocomplete="organization" @blur="form.tenantCode = form.tenantCode.trim().toLowerCase()">
+          <template #prefix><el-icon><OfficeBuilding /></el-icon></template>
+        </el-input>
+      </div>
       <div class="m-form-row">
         <label>账号</label>
         <el-input v-model="form.username" size="large" placeholder="请输入账号" clearable autocomplete="username">
@@ -90,4 +108,5 @@ onMounted(loadConfig)
   margin-bottom: 14px; padding: 8px 10px; border-radius: 8px;
   background: #f4f7ff; color: #2f6bff; font-size: 12px; text-align: center;
 }
+.m-tenant-hint.portal { text-align: left; line-height: 1.6; }
 </style>

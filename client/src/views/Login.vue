@@ -3,7 +3,7 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { get, post } from '../api.js'
 import { loginSuccess } from '../store.js'
-import { tenantCode } from '../entry.js'
+import { tenantCode, isAppPortal, rememberTenantCode, buildPortalAuthUrl } from '../entry.js'
 
 const router = useRouter()
 const form = ref({ tenantCode, username: '', password: '' })
@@ -39,6 +39,11 @@ async function refreshCaptcha() {
 
 async function submit() {
   error.value = ''
+  const code = String(form.value.tenantCode || '').trim().toLowerCase()
+  if (!code) {
+    error.value = '请输入企业代码'
+    return
+  }
   if (!form.value.username || !form.value.password) {
     error.value = '请输入账号和密码'
     return
@@ -49,14 +54,21 @@ async function submit() {
   }
   loading.value = true
   try {
-    const payload = { ...form.value }
+    const payload = { ...form.value, tenantCode: code }
     if (captchaOn.value) {
       payload.captchaId = captcha.value.id
       payload.captchaCode = captchaCode.value.trim()
     }
     const data = await post('/auth/login', payload)
-    loginSuccess(data.token, data.user)
-    router.push({ name: 'projects' })
+    const homeCode = data?.user?.tenant_code || code
+    rememberTenantCode(homeCode)
+    if (isAppPortal) {
+      // 门户模式：不在 app 域名保留登录态，交接给企业域名后跳转
+      location.href = buildPortalAuthUrl(homeCode, data.token, data.user)
+    } else {
+      loginSuccess(data.token, data.user)
+      router.push({ name: 'projects' })
+    }
   } catch (e) {
     error.value = e.message
     if (captchaOn.value) refreshCaptcha()
@@ -73,8 +85,17 @@ onMounted(loadConfig)
     <div class="login-box">
       <h1>项目管理系统</h1>
       <div class="sub">项目 · 任务 · 甘特图 · 进度统计与每日汇总</div>
-      <div class="tenant-hint">企业入口：{{ tenantCode }} <span>· 仅可登录本企业账号</span></div>
+      <div class="tenant-hint" :class="{ portal: isAppPortal }">
+        <template v-if="isAppPortal">首次使用请输入管理员提供的企业代码，将自动记住</template>
+        <template v-else>企业入口：{{ tenantCode }} <span>· 仅可登录本企业账号</span></template>
+      </div>
       <el-form @submit.prevent="submit">
+        <el-form-item v-if="isAppPortal">
+          <el-input v-model="form.tenantCode" size="large" placeholder="企业代码（如 lskj）" clearable
+                    autocomplete="organization" @blur="form.tenantCode = form.tenantCode.trim().toLowerCase()">
+            <template #prefix><el-icon><OfficeBuilding /></el-icon></template>
+          </el-input>
+        </el-form-item>
         <el-form-item>
           <el-input v-model="form.username" size="large" placeholder="账号" clearable autocomplete="username">
             <template #prefix><el-icon><User /></el-icon></template>
@@ -115,6 +136,7 @@ onMounted(loadConfig)
   margin: -2px 0 16px; padding: 8px 12px; border-radius: 8px;
   background: #f4f7ff; color: #2f6bff; font-size: 12.5px; text-align: center;
 }
+.tenant-hint.portal { text-align: left; line-height: 1.6; }
 .tenant-hint span { color: #9aa5b8; }
 .captcha-img {
   width: 128px; height: 44px; flex-shrink: 0; cursor: pointer;

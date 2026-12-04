@@ -7,9 +7,14 @@ import dayjs from 'dayjs'
 
 import './styles.css'
 import { isMobile } from './device.js'
-import { isPlatformEntry, useTenantManifest } from './entry.js'
+import { isPlatformEntry, useTenantManifest, consumeAuthHandoff } from './entry.js'
+import { setAuth } from './api.js'
 
 useTenantManifest()
+
+// app 门户登录成功后的一次性登录态交接：写入 localStorage 并清除 URL fragment
+const handoff = consumeAuthHandoff()
+if (handoff) setAuth(handoff.token, handoff.user)
 
 async function boot() {
   let appMod, routerMod

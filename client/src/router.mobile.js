@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getToken, getStoredUser, clearAuth } from './api.js'
-import { routerBase, tenantCode } from './entry.js'
+import { routerBase, tenantCode, isAppPortal } from './entry.js'
 
 const routes = [
   { path: '/login', name: 'login', component: () => import('./mobile/views/Login.vue'), meta: { bare: true } },
@@ -23,7 +23,7 @@ router.beforeEach(to => {
   let hasToken = !!getToken()
   if (hasToken) {
     const user = getStoredUser()
-    if (user?.tenant_code && user.tenant_code !== tenantCode) {
+    if (!isAppPortal && user?.tenant_code && user.tenant_code !== tenantCode) {
       clearAuth()
       hasToken = false
       if (to.name !== 'login') return { name: 'login' }
