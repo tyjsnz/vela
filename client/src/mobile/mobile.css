@@ -4,6 +4,8 @@ body.mobile-mode {
   overscroll-behavior-y: none;
 }
 body.mobile-mode #app { height: 100%; }
+/* 登录页为深色全屏；把 body 底色也设为同色，避免状态栏/回弹区域露出白色 */
+body.mobile-mode:has(.m-login) { background: #14203a; }
 
 .m-app { height: 100%; display: flex; flex-direction: column; background: var(--pm-bg); }
 
@@ -193,14 +195,17 @@ body.mobile-mode #app { height: 100%; }
 .m-sheet-box { background: #f7f9fd; border: 1px solid #eef1f7; border-radius: 10px; padding: 11px 12px; }
 
 .m-login {
-  min-height: 100%; min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
-  justify-content: center;
+  /* 用固定定位铺满整个视口（含刘海/状态栏），避免依赖 html/body 的百分比高度 */
+  position: fixed; inset: 0; z-index: 40; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  display: flex; flex-direction: column; align-items: center;
   padding: calc(30px + env(safe-area-inset-top)) 22px calc(30px + env(safe-area-inset-bottom));
   background: linear-gradient(155deg, #14203a 0%, #1e3a73 55%, #2f6bff 130%);
+  background-color: #14203a;
 }
 .m-login-card {
   width: 100%; max-width: 400px; background: #fff; border-radius: 18px;
   padding: 28px 22px 22px; box-shadow: 0 20px 50px rgba(0,0,0,.25);
+  margin: auto 0;
 }
 .m-login-card h1 { font-size: 21px; margin: 0; color: #1f2d3d; }
 .m-login-card .sub { font-size: 12px; color: #8a94a6; margin: 6px 0 24px; }
