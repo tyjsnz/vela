@@ -1,3 +1,8 @@
+html {
+  /* 仅提供浅色主题，避免部分内置浏览器/WebView 强制反色，导致页面与地址栏对比异常 */
+  color-scheme: light;
+}
+
 :root {
   --pm-bg: #f4f6fa;
   --pm-panel: #ffffff;
